@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Ant - 公告系统 WebSocket 测试客户端</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 { text-align: center; margin-bottom: 8px; font-size: 24px; }
+        .subtitle { text-align: center; color: #94a3b8; margin-bottom: 24px; font-size: 14px; }
+
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+
+        .card {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 16px;
+        }
+        .card-title {
+            font-size: 16px;
+            font-weight: 600;
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .status {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        .status.connected { background: #064e3b; color: #34d399; }
+        .status.disconnected { background: #7f1d1d; color: #f87171; }
+        .status.connecting { background: #78350f; color: #fbbf24; }
+        .status .dot { width: 8px; height: 8px; border-radius: 50%; }
+        .status.connected .dot { background: #34d399; animation: pulse 2s infinite; }
+        .status.disconnected .dot { background: #f87171; }
+        .status.connecting .dot { background: #fbbf24; animation: pulse 1s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+        label { display: block; font-size: 13px; color: #94a3b8; margin-bottom: 6px; }
+        input, textarea, select {
+            width: 100%;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 10px 12px;
+            color: #e2e8f0;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        input:focus, textarea:focus, select:focus { border-color: #3b82f6; }
+        textarea { resize: vertical; min-height: 60px; }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 16px;
+            border-radius: 8px;
+            border: none;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-primary { background: #3b82f6; color: white; }
+        .btn-primary:hover { background: #2563eb; }
+        .btn-primary:disabled { background: #1e40af; opacity: 0.5; cursor: not-allowed; }
+        .btn-danger { background: #dc2626; color: white; }
+        .btn-danger:hover { background: #b91c1c; }
+        .btn-outline { background: transparent; border: 1px solid #334155; color: #e2e8f0; }
+        .btn-outline:hover { background: #334155; }
+        .btn-success { background: #059669; color: white; }
+        .btn-success:hover { background: #047857; }
+        .btn-sm { padding: 6px 12px; font-size: 12px; }
+
+        .form-group { margin-bottom: 16px; }
+        .form-row { display: flex; gap: 12px; }
+        .form-row > * { flex: 1; }
+
+        .token-list { max-height: 200px; overflow-y: auto; }
+        .token-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 12px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            margin-bottom: 8px;
+        }
+        .token-item .token-type { font-size: 11px; color: #94a3b8; }
+        .token-item .token-value { font-family: monospace; font-size: 12px; color: #fbbf24; }
+
+        .announcements { max-height: 400px; overflow-y: auto; }
+        .announcement-item {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 8px;
+            animation: slideIn 0.3s ease;
+        }
+        @keyframes slideIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+        .announcement-item.new { border-color: #3b82f6; box-shadow: 0 0 12px rgba(59, 130, 246, 0.2); }
+        .announcement-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+        .badge { padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+        .badge-urgent { background: #dc2626; color: white; }
+        .badge-update { background: #2563eb; color: white; }
+        .badge-operation { background: #7c3aed; color: white; }
+        .badge-custom { background: #475569; color: white; }
+        .announcement-title { font-weight: 600; font-size: 15px; }
+        .announcement-content { color: #94a3b8; font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
+        .announcement-meta { margin-top: 8px; font-size: 11px; color: #64748b; }
+
+        .empty { text-align: center; padding: 40px; color: #475569; }
+
+        .log {
+            background: #0f172a;
+            border: 1px solid #1e293b;
+            border-radius: 8px;
+            padding: 12px;
+            font-family: 'Cascadia Code', 'Fira Code', monospace;
+            font-size: 12px;
+            max-height: 300px;
+            overflow-y: auto;
+            color: #64748b;
+        }
+        .log-entry { padding: 2px 0; border-bottom: 1px solid #1e293b; }
+        .log-entry.info { color: #3b82f6; }
+        .log-entry.success { color: #22c55e; }
+        .log-entry.error { color: #ef4444; }
+        .log-entry.warning { color: #f59e0b; }
+        .log-entry.recv { color: #a855f7; }
+
+        .stats { display: flex; gap: 16px; margin-bottom: 12px; }
+        .stat-item { text-align: center; }
+        .stat-value { font-size: 20px; font-weight: 600; color: #3b82f6; }
+        .stat-label { font-size: 11px; color: #94a3b8; }
+
+        .tabs { display: flex; gap: 4px; margin-bottom: 12px; }
+        .tab { padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+        .tab.active { background: #3b82f6; color: white; }
+        .tab:not(.active) { color: #94a3b8; }
+        .tab:not(.active):hover { background: #334155; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📢 Dynamic Ant 公告测试</h1>
+        <p class="subtitle">WebSocket 实时公告测试客户端 - 支持多 Token 切换测试</p>
+
+        <div class="grid">
+            <!-- 左侧：连接配置 -->
+            <div>
+                <div class="card">
+                    <div class="card-title">
+                        🔗 连接配置
+                        <span id="wsStatus" class="status disconnected"><span class="dot"></span>未连接</span>
+                    </div>
+                    <div class="form-group">
+                        <label>API 地址</label>
+                        <input type="text" id="apiUrl" value="http://localhost:8000" placeholder="http://localhost:8000">
+                    </div>
+                    <div class="form-group">
+                        <label>Token 类型</label>
+                        <select id="tokenType">
+                            <option value="main">主 Token (token)</option>
+                            <option value="announcement">公告 Token (announcement_token)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>软件 Token</label>
+                        <input type="text" id="tokenInput" placeholder="输入软件的 Token">
+                    </div>
+                    <div class="form-row">
+                        <button class="btn btn-primary" id="connectBtn" onclick="connectWS()">连接 WebSocket</button>
+                        <button class="btn btn-danger" id="disconnectBtn" onclick="disconnectWS()" style="display:none">断开连接</button>
+                        <button class="btn btn-outline" onclick="loadHistory()">加载历史公告</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-title">📊 统计信息</div>
+                    <div class="stats">
+                        <div class="stat-item">
+                            <div class="stat-value" id="statConnected">0</div>
+                            <div class="stat-label">连接次数</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value" id="statReceived">0</div>
+                            <div class="stat-label">收到公告</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value" id="statHistory">0</div>
+                            <div class="stat-label">历史公告</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-title">📝 连接日志</div>
+                    <div class="log" id="logContainer">
+                        <div class="log-entry info">等待连接...</div>
+                    </div>
+                    <div style="margin-top: 8px;">
+                        <button class="btn btn-sm btn-outline" onclick="clearLog()">清空日志</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右侧：公告列表 -->
+            <div>
+                <div class="card">
+                    <div class="card-title">
+                        📋 公告列表
+                        <span id="countBadge" style="background:#334155;padding:2px 8px;border-radius:10px;font-size:12px;">0</span>
+                    </div>
+                    <div class="tabs">
+                        <div class="tab active" onclick="switchTab('all')" id="tabAll">全部</div>
+                        <div class="tab" onclick="switchTab('urgent')" id="tabUrgent">紧急</div>
+                        <div class="tab" onclick="switchTab('update')" id="tabUpdate">更新</div>
+                        <div class="tab" onclick="switchTab('operation')" id="tabOperation">运营</div>
+                    </div>
+                    <div class="announcements" id="announcementList">
+                        <div class="empty">
+                            <p>暂无公告</p>
+                            <p style="font-size:12px;margin-top:4px;">连接 WebSocket 后等待推送，或加载历史公告</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-title">🔧 快捷操作</div>
+                    <div class="form-group">
+                        <label>快速添加测试 Token</label>
+                        <div class="form-row">
+                            <input type="text" id="quickToken" placeholder="粘贴 Token 快速添加">
+                            <button class="btn btn-success" onclick="addQuickToken()">添加</button>
+                        </div>
+                    </div>
+                    <div class="token-list" id="tokenList"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let announcements = [];
+        let connectedCount = 0;
+        let receivedCount = 0;
+        let historyCount = 0;
+        let currentFilter = 'all';
+        let savedTokens = JSON.parse(localStorage.getItem('announcementTokens') || '[]');
+
+        function log(msg, type = 'info') {
+            const container = document.getElementById('logContainer');
+            const time = new Date().toLocaleTimeString('zh-CN');
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            entry.textContent = `[${time}] ${msg}`;
+            container.appendChild(entry);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function updateStatus(status) {
+            const el = document.getElementById('wsStatus');
+            el.className = `status ${status}`;
+            const labels = { connected: '已连接', disconnected: '未连接', connecting: '连接中...' };
+            el.innerHTML = `<span class="dot"></span>${labels[status]}`;
+        }
+
+        function updateStats() {
+            document.getElementById('statConnected').textContent = connectedCount;
+            document.getElementById('statReceived').textContent = receivedCount;
+            document.getElementById('statHistory').textContent = historyCount;
+        }
+
+        function getWsUrl() {
+            const apiUrl = document.getElementById('apiUrl').value;
+            return apiUrl.replace(/^http/, 'ws');
+        }
+
+        function getApiUrl() {
+            return document.getElementById('apiUrl').value;
+        }
+
+        function connectWS() {
+            const token = document.getElementById('tokenInput').value.trim();
+            const tokenType = document.getElementById('tokenType').value;
+
+            if (!token) {
+                alert('请输入软件 Token');
+                return;
+            }
+
+            if (ws) {
+                ws.close();
+            }
+
+            updateStatus('connecting');
+            log(`正在连接 WebSocket... (使用${tokenType === 'main' ? '主Token' : '公告Token'})`, 'warning');
+
+            const wsUrl = `${getWsUrl()}/ws/announcements/`;
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                updateStatus('connected');
+                connectedCount++;
+                updateStats();
+                log('WebSocket 连接成功', 'success');
+                document.getElementById('connectBtn').style.display = 'none';
+                document.getElementById('disconnectBtn').style.display = 'inline-flex';
+
+                // 订阅公告
+                ws.send(JSON.stringify({ action: 'subscribe', software_tokens: [token] }));
+                log(`已订阅 Token: ${token.slice(0, 8)}... (${tokenType === 'main' ? '主Token' : '公告Token'})`, 'success');
+
+                // 保存到历史
+                addTokenToHistory(token, tokenType);
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                log(`收到消息: ${data.type}`, 'recv');
+
+                if (data.type === 'announcement') {
+                    receivedCount++;
+                    updateStats();
+                    log(`收到新公告: ${data.data.title}`, 'success');
+                    addAnnouncement(data.data, true);
+                }
+            };
+
+            ws.onclose = (event) => {
+                updateStatus('disconnected');
+                log(`连接关闭 (code: ${event.code}, reason: ${event.reason || '无'})`, 'error');
+                document.getElementById('connectBtn').style.display = 'inline-flex';
+                document.getElementById('disconnectBtn').style.display = 'none';
+            };
+
+            ws.onerror = (error) => {
+                log('WebSocket 连接错误', 'error');
+                updateStatus('disconnected');
+            };
+        }
+
+        function disconnectWS() {
+            if (ws) {
+                ws.close();
+                ws = null;
+            }
+        }
+
+        async function loadHistory() {
+            const token = document.getElementById('tokenInput').value.trim();
+            const tokenType = document.getElementById('tokenType').value;
+
+            if (!token) {
+                alert('请输入软件 Token');
+                return;
+            }
+
+            log('正在加载历史公告...', 'info');
+
+            try {
+                const res = await fetch(`${getApiUrl()}/api/announcement/client/announcements/?token=${token}`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                historyCount = data.length;
+                updateStats();
+                log(`加载到 ${data.length} 条历史公告 (${tokenType === 'main' ? '主Token' : '公告Token'})`, 'success');
+
+                // 清空当前列表并重新渲染
+                announcements = [];
+                data.forEach(a => addAnnouncement(a, false));
+            } catch (e) {
+                log(`加载失败: ${e.message}`, 'error');
+            }
+        }
+
+        function addAnnouncement(data, isNew = false) {
+            announcements.unshift({ ...data, isNew, receivedAt: new Date() });
+            renderAnnouncements();
+        }
+
+        function renderAnnouncements() {
+            const container = document.getElementById('announcementList');
+            const filtered = currentFilter === 'all'
+                ? announcements
+                : announcements.filter(a => a.announcement_type === currentFilter);
+
+            document.getElementById('countBadge').textContent = filtered.length;
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="empty"><p>暂无公告</p></div>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map((a, i) => {
+                const typeLabels = { urgent: '紧急', update: '更新', operation: '运营', custom: '自定义' };
+                const typeClass = `badge-${a.announcement_type || 'custom'}`;
+                const newClass = a.isNew ? 'new' : '';
+                const publishedAt = a.published_at ? new Date(a.published_at).toLocaleString('zh-CN') : '';
+                const receivedAt = a.receivedAt ? a.receivedAt.toLocaleString('zh-CN') : '';
+                const softwareName = a.software_name || a.software || '';
+
+                return `
+                    <div class="announcement-item ${newClass}">
+                        <div class="announcement-header">
+                            <span class="badge ${typeClass}">${typeLabels[a.announcement_type] || '自定义'}</span>
+                            <span class="announcement-title">${escapeHtml(a.title)}</span>
+                            ${a.isNew ? '<span class="badge" style="background:#3b82f6;color:white">NEW</span>' : ''}
+                        </div>
+                        <div class="announcement-content">${escapeHtml(a.content)}</div>
+                        <div class="announcement-meta">
+                            ${softwareName ? `软件: ${escapeHtml(softwareName)} · ` : ''}
+                            ${publishedAt ? `发布于: ${publishedAt}` : ''}
+                            ${receivedAt ? ` · 接收于: ${receivedAt}` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function switchTab(type) {
+            currentFilter = type;
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.getElementById(`tab${type.charAt(0).toUpperCase() + type.slice(1)}`).classList.add('active');
+            renderAnnouncements();
+        }
+
+        function escapeHtml(text) {
+            if (!text) return '';
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function clearLog() {
+            document.getElementById('logContainer').innerHTML = '<div class="log-entry info">日志已清空</div>';
+        }
+
+        function addTokenToHistory(token, type) {
+            const exists = savedTokens.find(t => t.token === token);
+            if (!exists) {
+                savedTokens.unshift({ token, type, addedAt: new Date().toISOString() });
+                if (savedTokens.length > 10) savedTokens.pop();
+                localStorage.setItem('announcementTokens', JSON.stringify(savedTokens));
+                renderTokenList();
+            }
+        }
+
+        function renderTokenList() {
+            const container = document.getElementById('tokenList');
+            if (savedTokens.length === 0) {
+                container.innerHTML = '<div style="color:#64748b;font-size:12px;">暂无保存的 Token</div>';
+                return;
+            }
+
+            container.innerHTML = savedTokens.map((t, i) => `
+                <div class="token-item">
+                    <div>
+                        <div class="token-type">${t.type === 'main' ? '主 Token' : '公告 Token'}</div>
+                        <div class="token-value">${t.token}</div>
+                    </div>
+                    <div>
+                        <button class="btn btn-sm btn-outline" onclick="useToken(${i})">使用</button>
+                        <button class="btn btn-sm btn-danger" onclick="removeToken(${i})">删除</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function useToken(index) {
+            const t = savedTokens[index];
+            document.getElementById('tokenInput').value = t.token;
+            document.getElementById('tokenType').value = t.type;
+            log(`已加载保存的 Token (${t.type === 'main' ? '主Token' : '公告Token'})`, 'info');
+        }
+
+        function removeToken(index) {
+            savedTokens.splice(index, 1);
+            localStorage.setItem('announcementTokens', JSON.stringify(savedTokens));
+            renderTokenList();
+        }
+
+        function addQuickToken() {
+            const token = document.getElementById('quickToken').value.trim();
+            if (!token) {
+                alert('请输入 Token');
+                return;
+            }
+            const type = document.getElementById('tokenType').value;
+            addTokenToHistory(token, type);
+            document.getElementById('quickToken').value = '';
+            log('Token 已添加到快捷列表', 'success');
+        }
+
+        // 初始化
+        renderTokenList();
+        log('测试客户端已加载，请输入 Token 开始测试', 'info');
+    </script>
+</body>
+</html>
