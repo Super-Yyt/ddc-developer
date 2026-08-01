@@ -14,9 +14,23 @@ export interface TelemetryData {
   device_id?: string
 }
 
+// DRF PageNumberPagination 标准响应格式
+export interface PaginatedResponse<T> {
+  count: number
+  next: string | null
+  previous: string | null
+  results: T[]
+}
+
+// 兼容旧调用：从可能是数组或分页对象的响应中提取数组
+export function unwrapList<T>(payload: T[] | PaginatedResponse<T>): T[] {
+  if (Array.isArray(payload)) return payload
+  return payload?.results ?? []
+}
+
 export const telemetryApi = {
   list(params?: any) {
-    return client.get<TelemetryData[]>('/telemetry/data/', { params })
+    return client.get<PaginatedResponse<TelemetryData>>('/telemetry/data/', { params })
   },
   get(id: number) {
     return client.get<TelemetryData>(`/telemetry/data/${id}/`)
@@ -33,7 +47,7 @@ export const telemetryApi = {
   // 指标定义
   definitions: {
     list(params?: any) {
-      return client.get('/telemetry/definitions/', { params })
+      return client.get<PaginatedResponse<any>>('/telemetry/definitions/', { params })
     },
     create(data: any) {
       return client.post('/telemetry/definitions/', data)
@@ -48,7 +62,7 @@ export const telemetryApi = {
   // 异常聚类
   issues: {
     list(params?: any) {
-      return client.get<any[]>('/telemetry/issues/', { params })
+      return client.get<PaginatedResponse<any>>('/telemetry/issues/', { params })
     },
     get(id: number) {
       return client.get<any>(`/telemetry/issues/${id}/`)

@@ -219,7 +219,7 @@
             <CardTitle>团队协作</CardTitle>
             <CardDescription>管理软件的开发与维护成员</CardDescription>
           </div>
-          <Button v-if="isAdmin" size="sm" @click="showAddMemberDialog = true">
+          <Button v-if="isAdmin" size="sm" @click="closeMemberDialog(); showAddMemberDialog = true">
             <UserPlus class="mr-2 h-4 w-4" />添加成员
           </Button>
         </CardHeader>
@@ -243,12 +243,23 @@
                 </div>
               </div>
               <div class="flex items-center gap-2">
+                <!-- 编辑角色按钮：admin/owner 可见，但不能改 owner -->
+                <Button
+                  v-if="isAdmin && member.role !== 'owner'"
+                  variant="ghost"
+                  size="icon"
+                  class="h-8 w-8"
+                  title="修改角色"
+                  @click="openEditMemberDialog(member)"
+                >
+                  <Edit class="h-4 w-4" />
+                </Button>
                 <!-- 退出/踢出按钮 -->
-                <Button 
+                <Button
                   v-if="canRemoveMember(member)"
-                  variant="ghost" 
-                  size="icon" 
-                  class="h-8 w-8 text-destructive hover:bg-destructive/10" 
+                  variant="ghost"
+                  size="icon"
+                  class="h-8 w-8 text-destructive hover:bg-destructive/10"
                   :title="member.username === currentUser ? '离开团队' : '从团队移除'"
                   @click="handleRemoveMember(member)"
                 >
@@ -426,17 +437,17 @@
       </DialogContent>
     </Dialog>
 
-    <!-- 添加成员对话框 -->
-    <Dialog :open="showAddMemberDialog" @update:open="showAddMemberDialog = false">
+    <!-- 添加/编辑成员对话框 -->
+    <Dialog :open="showAddMemberDialog" @update:open="(v) => { if (!v) closeMemberDialog() }">
       <DialogContent class="sm:max-w-[400px]">
         <DialogHeader>
-          <DialogTitle>添加团队成员</DialogTitle>
-          <DialogDescription>输入用户名并分配权限角色。</DialogDescription>
+          <DialogTitle>{{ editingMember ? '修改成员角色' : '添加团队成员' }}</DialogTitle>
+          <DialogDescription>{{ editingMember ? '调整该成员的角色和权限。' : '输入用户名并分配权限角色。' }}</DialogDescription>
         </DialogHeader>
         <div class="space-y-4 py-4">
           <div class="space-y-2">
             <Label>用户名</Label>
-            <Input v-model="memberForm.username" placeholder="输入成员用户名" />
+            <Input v-model="memberForm.username" placeholder="输入成员用户名" :disabled="!!editingMember" />
           </div>
           <div class="space-y-2">
             <Label>角色权限</Label>
@@ -474,10 +485,10 @@
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" @click="showAddMemberDialog = false">取消</Button>
-          <Button :disabled="memberSubmitting" @click="addMember">
+          <Button variant="outline" @click="closeMemberDialog">取消</Button>
+          <Button :disabled="memberSubmitting" @click="saveMember">
             <Loader2 v-if="memberSubmitting" class="mr-2 h-4 w-4 animate-spin" />
-            确认添加
+            {{ editingMember ? '保存修改' : '确认添加' }}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -562,6 +573,7 @@ const isDeveloper = computed(() => {
 // 成员管理
 const showAddMemberDialog = ref(false)
 const memberSubmitting = ref(false)
+const editingMember = ref<SoftwareMemberDetail | null>(null)
 const memberForm = reactive<{
   username: string
   role: Exclude<MemberRole, 'owner'>
@@ -738,10 +750,55 @@ async function addMember() {
       dyconfig: false
     }
   } catch (error: any) {
-    alert(error.response?.data?.detail || '添加失败')
+    alert(error.response?.data?.detail || '邀请失败')
   } finally {
     memberSubmitting.value = false
   }
+}
+
+function openEditMemberDialog(member: SoftwareMemberDetail) {
+  editingMember.value = member
+  memberForm.username = member.username
+  memberForm.role = member.role as Exclude<MemberRole, 'owner'>
+  memberForm.permissions = {
+    distribute: member.permissions?.distribute || false,
+    telemetry: member.permissions?.telemetry || false,
+    dyconfig: member.permissions?.dyconfig || false,
+  }
+  showAddMemberDialog.value = true
+}
+
+function closeMemberDialog() {
+  showAddMemberDialog.value = false
+  editingMember.value = null
+  memberForm.username = ''
+  memberForm.role = 'viewer'
+  memberForm.permissions = {
+    distribute: false,
+    telemetry: false,
+    dyconfig: false
+  }
+}
+
+async function saveMember() {
+  // 编辑模式：调用 update 接口；新建模式：调用 add 接口
+  if (editingMember.value) {
+    memberSubmitting.value = true
+    try {
+      await softwareApi.members.update(softwareId, editingMember.value.id, {
+        role: memberForm.role,
+        permissions: memberForm.permissions,
+      })
+      await loadData()
+      closeMemberDialog()
+    } catch (error: any) {
+      alert(error.response?.data?.detail || '修改失败')
+    } finally {
+      memberSubmitting.value = false
+    }
+    return
+  }
+  await addMember()
 }
 
 function togglePlatform(platform: string) {

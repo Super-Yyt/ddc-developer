@@ -113,13 +113,22 @@ export interface StorageBackend {
 }
 
 // 软件成员
+export interface MemberPermissions {
+  distribute?: boolean
+  telemetry?: boolean
+  dyconfig?: boolean
+}
+
+export type MemberRole = 'owner' | 'admin' | 'developer' | 'viewer' | 'custom'
+
 export interface SoftwareMember {
   id: string
   software: string
   user: number
   username: string
   email: string
-  role: 'owner' | 'admin' | 'developer' | 'viewer'
+  role: MemberRole
+  permissions?: MemberPermissions
   joined_at: string
 }
 
@@ -141,6 +150,7 @@ export const softwareApi = {
   members: {
     list: (softwareId: string) => api.get<SoftwareMember[]>(`/distribute/softwares/${softwareId}/members/`),
     add: (softwareId: string, data: { username: string; role: string }) => api.post<SoftwareMember>(`/distribute/softwares/${softwareId}/members/`, data),
+    update: (softwareId: string, memberId: string, data: { role: string; permissions?: MemberPermissions }) => api.patch<SoftwareMember>(`/distribute/softwares/${softwareId}/members/`, { member_id: memberId, ...data }),
     remove: (softwareId: string, memberId: string) => api.delete(`/distribute/softwares/${softwareId}/members/`, { data: { member_id: memberId } }),
   }
 }

@@ -109,8 +109,8 @@
               <Activity class="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div class="text-2xl font-bold">{{ telemetryData.length }}</div>
-              <p class="text-xs text-muted-foreground">当前页面缓存数量</p>
+              <div class="text-2xl font-bold">{{ totalItems }}</div>
+              <p class="text-xs text-muted-foreground">数据库累计总量</p>
             </CardContent>
           </Card>
           <Card>
@@ -256,6 +256,14 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
+            <!-- 分页控件 -->
+            <div class="flex items-center justify-between px-4 py-3 border-t text-xs text-muted-foreground">
+              <div>共 {{ totalItems }} 条，第 {{ currentPage }} / {{ totalPages || 1 }} 页</div>
+              <div class="flex gap-2">
+                <Button size="sm" variant="outline" :disabled="currentPage <= 1" @click="goToPage(currentPage - 1)">上一页</Button>
+                <Button size="sm" variant="outline" :disabled="!hasNextPage" @click="goToPage(currentPage + 1)">下一页</Button>
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -522,7 +530,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { telemetryApi, type TelemetryData } from '@/api/telemetry'
+import { telemetryApi, unwrapList, type TelemetryData } from '@/api/telemetry'
 import { softwareApi } from '@/api/distribute'
 import { Button } from '@/components/ui/button'
 import { Puzzle } from 'lucide-vue-next'
@@ -544,6 +552,10 @@ const authStore = useAuthStore()
 const loading = ref(false)
 const statsLoading = ref(false)
 const telemetryData = ref<TelemetryData[]>([])
+// 分页状态：后端已开启分页，避免一次性拉取海量数据导致前端卡死
+const currentPage = ref(1)
+const pageSize = ref(20)
+const totalItems = ref(0)
 const softwares = ref<any[]>([])
 const selectedItem = ref<TelemetryData | null>(null)
 const activeTab = ref('monitor')
@@ -596,6 +608,9 @@ const errorLogsCount = computed(() => {
   }).length
 })
 
+const totalPages = computed(() => pageSize.value > 0 ? Math.ceil(totalItems.value / pageSize.value) : 1)
+const hasNextPage = computed(() => currentPage.value * pageSize.value < totalItems.value)
+
 const canEdit = computed(() => {
   if (filters.value.software === 'all') return false
   const sw = softwares.value.find(s => String(s.id) === String(filters.value.software))
@@ -635,6 +650,7 @@ function connectWS() {
         
         if (matchSoftware && matchType) {
           telemetryData.value.unshift(item)
+          totalItems.value += 1
           // 限制列表长度，防止内存占用过高
           if (telemetryData.value.length > 200) {
             telemetryData.value.pop()
@@ -667,14 +683,20 @@ async function loadSoftwares() {
 async function loadData() {
   loading.value = true
   try {
-    const params: any = {}
+    const params: any = {
+      page: currentPage.value,
+      page_size: pageSize.value
+    }
     if (filters.value.software !== 'all') params.software = filters.value.software
     if (filters.value.data_type !== 'all') params.data_type = filters.value.data_type
     if (filters.value.version !== 'all') params.version = filters.value.version
     if (filters.value.environment !== 'all') params.environment = filters.value.environment
-    
+
     const res = await telemetryApi.list(params)
-    telemetryData.value = res.data
+    const payload = res.data as any
+    // 兼容分页对象 {count,next,previous,results} 与数组两种格式
+    telemetryData.value = Array.isArray(payload) ? payload : (payload.results ?? [])
+    totalItems.value = Array.isArray(payload) ? payload.length : (payload.count ?? 0)
 
     // 如果选择了软件，异步加载该软件的所有可用版本和环境
     if (filters.value.software !== 'all' && (availableVersions.value.length === 0 || availableEnvironments.value.length === 0)) {
@@ -685,16 +707,28 @@ async function loadData() {
   }
 }
 
+function goToPage(page: number) {
+  if (page < 1 || page > totalPages.value) return
+  currentPage.value = page
+  selectedIds.value = []
+  loadData()
+}
+
 async function updateFilterOptions() {
   if (filters.value.software === 'all') return
   try {
-    // 这里简单的从当前已加载的数据中提取，或者调用专门的元数据接口
-    // 为了简单，我们直接从原始数据列表获取（如果列表被过滤了可能不全，但作为快捷方式足够）
-    // 更好的做法是后端 stats 接口返回所有可用选项
-    const rawRes = await telemetryApi.list({ software: filters.value.software, limit: 1000 })
-    const data = rawRes.data
-    availableVersions.value = [...new Set(data.map((i: any) => i.version))].filter(Boolean).sort()
-    availableEnvironments.value = [...new Set(data.map((i: any) => i.environment))].filter(Boolean).sort()
+    // 复用 stats 接口的 version_distribution / environment_distribution，
+    // 避免再拉取一次列表数据（原 limit:1000 在数据量大时会卡死前端）
+    const res = await telemetryApi.stats(filters.value.software)
+    const s = (res.data as any) || {}
+    availableVersions.value = (s.version_distribution || [])
+      .map((v: any) => v.version)
+      .filter(Boolean)
+      .sort()
+    availableEnvironments.value = (s.environment_distribution || [])
+      .map((v: any) => v.environment)
+      .filter(Boolean)
+      .sort()
   } catch (e) {
     console.error('加载过滤选项失败', e)
   }
@@ -713,7 +747,7 @@ async function loadStats() {
     stats.value = res.data
     // 同时加载定义列表
     const defRes = await telemetryApi.definitions.list({ software: filters.value.software })
-    definitions.value = defRes.data
+    definitions.value = unwrapList(defRes.data as any)
   } finally {
     statsLoading.value = false
   }
@@ -724,7 +758,7 @@ async function loadIssues() {
   loading.value = true
   try {
     const res = await telemetryApi.issues.list({ software: filters.value.software })
-    issues.value = res.data
+    issues.value = unwrapList(res.data as any)
   } finally {
     loading.value = false
   }
@@ -842,6 +876,8 @@ watch(() => filters.value.software, () => {
 })
 
 watch(filters, () => {
+  // 过滤条件变化时回到第一页，避免请求不存在的页码
+  currentPage.value = 1
   loadData()
   if (activeTab.value === 'stats') loadStats()
   if (activeTab.value === 'issues') loadIssues()
