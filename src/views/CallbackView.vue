@@ -48,9 +48,16 @@ const error = ref<string | null>(null)
 
 onMounted(async () => {
   try {
-    const accessToken = route.query.access_token as string
-    const refreshToken = route.query.refresh_token as string
+    // token 由后端 OIDC 回调传递，两种模式兼容读取：
+    // 1) fragment（推荐）：#access_token=... —— 不进服务器日志/Referer/浏览器历史
+    // 2) query（旧版兼容）：?access_token=...
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+    const queryParams = new URLSearchParams(window.location.search)
+    const accessToken = (hashParams.get('access_token') || queryParams.get('access_token')) as string
+    const refreshToken = (hashParams.get('refresh_token') || queryParams.get('refresh_token')) as string
     if (!accessToken || !refreshToken) { error.value = t('auth.invalidCredentials'); isLoading.value = false; return }
+    // 立即从地址栏清除 token，避免残留在浏览器历史/分享链接中
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
     authStore.setTokens({ access_token: accessToken, refresh_token: refreshToken })
     await authStore.fetchUser()
     router.push('/dashboard')
