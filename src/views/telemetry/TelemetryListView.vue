@@ -92,10 +92,10 @@
         <TabsTrigger value="issues">问题追踪</TabsTrigger>
         <TabsTrigger value="data">原始数据</TabsTrigger>
         <TabsTrigger value="stats">统计分析</TabsTrigger>
-        <router-link to="/dashboard/telemetry/visual-editor">
+        <router-link to="/dashboard/telemetry/widgets">
           <Button variant="outline" size="sm" class="ml-2 gap-1.5">
             <Puzzle class="w-4 h-4" />
-            可视化构建器
+            自定义卡片
           </Button>
         </router-link>
       </TabsList>
