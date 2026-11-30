@@ -76,8 +76,9 @@
               </div>
             </div>
             <div class="flex items-center gap-2 flex-shrink-0">
-              <Button v-if="version.status === 'draft'" size="sm" @click="publishVersion(version.id)">
-                <Rocket class="mr-2 h-4 w-4" />发布
+              <Button v-if="version.status === 'draft'" size="sm" :disabled="publishingId === version.id" @click="publishVersion(version.id)">
+                <Loader2 v-if="publishingId === version.id" class="mr-2 h-4 w-4 animate-spin" />
+                <Rocket v-else class="mr-2 h-4 w-4" />发布
               </Button>
               <Button v-if="version.status === 'released'" variant="outline" size="sm" @click="showGrayDialog(version)">
                 <Percent class="mr-2 h-4 w-4" />灰度
@@ -468,7 +469,7 @@
               <div v-if="accelRules.length === 0" class="text-center py-6 text-sm text-muted-foreground border border-dashed rounded-lg">
                 暂无规则，在下方添加。例如把
                 <code class="bg-muted px-1 py-0.5 rounded">https://github.com</code> 替换为
-                <code class="bg-muted px-1 py-0.5 rounded">https://go.649446.xyz/https://github.com</code>
+                <code class="bg-muted px-1 py-0.5 rounded">https://cdn.example.com/https://github.com</code>
               </div>
               <div v-else class="space-y-2">
                 <div v-for="(rule, idx) in accelRules" :key="rule.id" class="flex items-center gap-3 p-3 rounded-lg border" :class="rule.is_active ? '' : 'opacity-60'">
@@ -499,7 +500,7 @@
                 <ArrowRight class="h-4 w-4 mt-7 text-muted-foreground" />
                 <div class="space-y-1">
                   <Label class="text-xs">替换为</Label>
-                  <Input v-model="accelForm.replacement" placeholder="https://go.649446.xyz/https://github.com" />
+                  <Input v-model="accelForm.replacement" placeholder="https://cdn.example.com/https://github.com" />
                 </div>
               </div>
               <p class="text-xs text-muted-foreground">下载 URL 以「匹配前缀」开头时，把该前缀换成「替换为」，其余部分保持不变。</p>
@@ -509,7 +510,7 @@
                 <p v-if="accelPreviewInput.trim()" class="text-xs break-all font-mono">
                   <span class="text-muted-foreground">结果：</span>
                   <span :class="accelPreview.hit ? 'text-green-600' : 'text-muted-foreground'">{{ accelPreview.url }}</span>
-                  <span v-if="accelPreview.hit" class="text-muted-foreground ml-1">（命中规则 #{{ accelPreview.hit }}）</span>
+                  <span v-if="accelPreview.hit" class="text-muted-foreground ml-1">（命中规则 {{ accelPreview.hit }}<template v-if="accelPreview.pending">，点击「添加规则」保存后才会真正生效</template>）</span>
                   <span v-else class="text-muted-foreground ml-1">（未命中启用中的规则，原样返回）</span>
                 </p>
               </div>
@@ -535,12 +536,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   DialogRoot, DialogPortal, DialogOverlay, DialogContent,
 } from 'radix-vue'
-import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
+import { DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -550,13 +551,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
-import { softwareApi, versionApi, channelApi, storageApi, accelerateApi, type Software, type Version, type VersionAsset, type Channel, type StorageBackend, type AccelerateRule } from '@/api/distribute'
+import { softwareApi, versionApi, storageApi, accelerateApi, type Software, type Version, type VersionAsset, type Channel, type StorageBackend, type AccelerateRule } from '@/api/distribute'
 import { githubApi, type GitHubAccount, type GitHubRepo, type GitHubRelease, type GitHubAsset } from '@/api/github'
 import { Plus, GitBranch, Loader2, MoreVertical, Edit, Trash2, Rocket, Archive, Download, Tag, ChevronRight, Link, Percent, HardDrive, ArrowUp, Folder, File, Github, Zap, ArrowRight } from 'lucide-vue-next'
 
 const route = useRoute()
 const router = useRouter()
-const softwareId = route.params.id as string
+const softwareId = computed(() => route.params.id as string)
 
 const software = ref<Software | null>(null)
 const versions = ref<Version[]>([])
@@ -565,6 +566,8 @@ const loading = ref(true)
 const dialogOpen = ref(false)
 const editingVersion = ref<Version | null>(null)
 const submitting = ref(false)
+// 正在执行发布操作的版本 id，用于按钮 disabled + spinner
+const publishingId = ref<string | null>(null)
 const versionTypes: Version['version_type'][] = ['major', 'minor', 'patch']
 // 标志位：DropdownMenu 关闭期间忽略 Dialog 的关闭事件
 let ignoreDialogClose = false
@@ -602,16 +605,24 @@ const accelRules = ref<AccelerateRule[]>([])
 const accelForm = ref({ match: '', replacement: '' })
 const accelPreviewInput = ref('')
 const activeAccelCount = computed(() => accelRules.value.filter(r => r.is_active).length)
-// 与后端一致：启用中的规则按顺序做前缀匹配，首个命中生效
+// 与后端一致：启用中的规则按顺序做前缀匹配，首个命中生效；
+// 表单里尚未保存的规则也参与预览（标记为待添加），避免用户填完以为没生效
 const accelPreview = computed(() => {
   const url = accelPreviewInput.value.trim()
-  for (let i = 0; i < accelRules.value.length; i++) {
-    const rule = accelRules.value[i]!
-    if (rule.is_active && url.startsWith(rule.match)) {
-      return { url: rule.replacement + url.slice(rule.match.length), hit: i + 1 }
+  const candidates: { match: string; replacement: string; label: string; pending: boolean }[] = accelRules.value
+    .filter(r => r.is_active)
+    .map(r => ({ match: r.match, replacement: r.replacement, label: `#${accelRules.value.indexOf(r) + 1}`, pending: false }))
+  const pendingMatch = accelForm.value.match.trim()
+  const pendingReplacement = accelForm.value.replacement.trim()
+  if (pendingMatch && pendingReplacement) {
+    candidates.push({ match: pendingMatch, replacement: pendingReplacement, label: `#${accelRules.value.length + 1}（待添加）`, pending: true })
+  }
+  for (const c of candidates) {
+    if (url.startsWith(c.match)) {
+      return { url: c.replacement + url.slice(c.match.length), hit: c.label, pending: c.pending }
     }
   }
-  return { url, hit: 0 }
+  return { url, hit: '', pending: false }
 })
 
 const form = ref({
@@ -633,12 +644,12 @@ async function loadData() {
   loading.value = true
   try {
     const [softwareRes, versionsRes, channelsRes, storagesRes, githubAccountRes, accelRes] = await Promise.all([
-      softwareApi.get(softwareId),
-      softwareApi.versions(softwareId),
-      softwareApi.channels(softwareId),
+      softwareApi.get(softwareId.value),
+      softwareApi.versions(softwareId.value),
+      softwareApi.channels(softwareId.value),
       storageApi.list(),
       githubApi.getAccount().catch(() => ({ data: null })),
-      accelerateApi.list(softwareId).catch(() => ({ data: [] as AccelerateRule[] })),
+      accelerateApi.list(softwareId.value).catch(() => ({ data: [] as AccelerateRule[] })),
     ])
     software.value = softwareRes.data
     versions.value = versionsRes.data
@@ -660,7 +671,7 @@ async function loadData() {
     await nextTick()
   } catch (e: any) {
     console.error('加载数据失败:', e)
-    alert('加载数据失败: ' + (e.response?.data?.detail || e.message))
+    alert('加载数据失败: ' + errMsg(e, '未知错误'))
   } finally {
     loading.value = false
   }
@@ -796,12 +807,38 @@ async function submitForm() {
     alert('平台资源必须填写操作系统和下载链接')
     return
   }
+  const f = form.value
+  if (!f.version.trim()) {
+    alert('请填写版本号')
+    return
+  }
+  if (!Number.isFinite(f.version_code) || f.version_code <= 0) {
+    alert('版本代码必须是大于 0 的数字')
+    return
+  }
+  if (f.channels.length === 0) {
+    alert('请至少选择一个发布渠道')
+    return
+  }
+  if (!f.title.trim()) {
+    alert('请填写发布标题')
+    return
+  }
+  const downloadUrl = f.direct_download_url.trim()
+  if (!downloadUrl && assets.length === 0) {
+    alert('请填写直接下载链接')
+    return
+  }
+  if (downloadUrl && !/^https?:\/\//i.test(downloadUrl)) {
+    alert('直接下载链接必须以 http:// 或 https:// 开头')
+    return
+  }
   submitting.value = true
   try {
     const data: import('@/api/distribute').VersionCreateData = {
       ...form.value,
       assets,
-      software: softwareId,
+      software: softwareId.value,
     }
     if (editingVersion.value) {
       await versionApi.update(editingVersion.value.id, data)
@@ -830,31 +867,53 @@ async function submitGray() {
     await versionApi.setGray(grayVersion.value.id, { percentage: grayForm.value.percentage })
     grayVersion.value = null
     await loadData()
+  } catch (error: any) {
+    alert('保存灰度失败: ' + errMsg(error, '未知错误'))
   } finally {
     graySubmitting.value = false
   }
 }
 
 async function publishVersion(id: string) {
-  await versionApi.publish(id)
-  await loadData()
+  if (!confirm('确定发布该版本？将推送给所有客户端')) return
+  publishingId.value = id
+  try {
+    await versionApi.publish(id)
+    await loadData()
+  } catch (error: any) {
+    alert('发布失败: ' + errMsg(error, '未知错误'))
+  } finally {
+    publishingId.value = null
+  }
 }
 
 async function deprecateVersion(id: string) {
   if (!confirm('确定要废弃这个版本吗？')) return
-  await versionApi.deprecate(id)
-  await loadData()
+  try {
+    await versionApi.deprecate(id)
+    await loadData()
+  } catch (error: any) {
+    alert('废弃失败: ' + errMsg(error, '未知错误'))
+  }
 }
 
 async function deleteVersion(id: string) {
   if (!confirm('确定要删除这个版本吗？')) return
-  await versionApi.delete(id)
-  await loadData()
+  try {
+    await versionApi.delete(id)
+    await loadData()
+  } catch (error: any) {
+    alert('删除失败: ' + errMsg(error, '未知错误'))
+  }
 }
 
-function copyDownloadUrl(url: string) {
-  navigator.clipboard.writeText(url)
-  alert('下载链接已复制')
+async function copyDownloadUrl(url: string) {
+  try {
+    await navigator.clipboard.writeText(url)
+    alert('下载链接已复制')
+  } catch {
+    alert('复制失败，请手动复制')
+  }
 }
 
 function resetForm() {
@@ -917,7 +976,7 @@ function accelErrMsg(e: any, fallback: string) {
 async function loadAccelRules() {
   loadingAccel.value = true
   try {
-    const res = await accelerateApi.list(softwareId)
+    const res = await accelerateApi.list(softwareId.value)
     accelRules.value = res.data
   } catch (e: any) {
     alert('加载加速规则失败: ' + accelErrMsg(e, '未知错误'))
@@ -941,7 +1000,7 @@ async function addAccelRule() {
   savingAccel.value = true
   try {
     await accelerateApi.create({
-      software: softwareId,
+      software: softwareId.value,
       match: accelForm.value.match.trim(),
       replacement: accelForm.value.replacement.trim(),
     })
@@ -1028,6 +1087,12 @@ async function confirmStorageFile() {
     const res = await storageApi.generateUrl(selectedStorageId.value, selectedStorageFile.value.key, linkType, 86400 * 30)
     
     const url = res.data.url
+    if (res.data.expires) {
+      const expireAt = formatExpireAt(res.data.expires)
+      if (!confirm('该下载链接将在 ' + expireAt + ' 过期，过期后客户端下载会失败。仍要使用此链接吗？')) {
+        return
+      }
+    }
     const size = selectedStorageFile.value.size
 
     const asset = form.value.assets[activeAssetIndex.value]
@@ -1103,8 +1168,8 @@ async function confirmGithubAsset() {
     form.value.file_hash = ''
   }
   
-  // 如果有选中的 Release，填充版本信息（仅通用模式）
-  if (activeAssetIndex.value < 0 && selectedGithubRelease.value) {
+  // 如果有选中的 Release，填充版本信息（仅通用模式，且仅在新建时；编辑时不覆盖用户已有字段）
+  if (activeAssetIndex.value < 0 && selectedGithubRelease.value && !editingVersion.value) {
     const tagName = selectedGithubRelease.value.tag_name
     form.value.version = tagName.startsWith('v') ? tagName.slice(1) : tagName
     if (selectedGithubRelease.value.name) {
@@ -1118,5 +1183,27 @@ async function confirmGithubAsset() {
   closeGithubSelector()
 }
 
+// 统一提取后端错误文案：error → detail → 整个对象 JSON → e.message
+function errMsg(e: any, fallback: string) {
+  const d = e?.response?.data
+  if (d && typeof d === 'object') {
+    const msg = d.error || d.detail
+    if (typeof msg === 'string' && msg) return msg
+    return JSON.stringify(d)
+  }
+  return d || e?.message || fallback
+}
+
+// 后端 generate_url 返回的 expires 为秒数时长（如 2592000）；兼容秒级/毫秒级时间戳
+function formatExpireAt(expires: number) {
+  const n = Number(expires)
+  let ms: number
+  if (n < 1e10) ms = Date.now() + n * 1000
+  else if (n < 1e13) ms = n * 1000
+  else ms = n
+  return new Date(ms).toLocaleString()
+}
+
+watch(softwareId, () => loadData())
 onMounted(loadData)
 </script>
