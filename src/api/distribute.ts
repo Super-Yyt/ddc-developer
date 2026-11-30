@@ -258,3 +258,24 @@ export const checkApi = {
   check: (slug: string, params: { version: string, os?: string, arch?: string, channel?: string, user_id?: string }) =>
     api.get(`/distribute/check/${slug}/`, { params }),
 }
+
+// 下载加速规则：分发给用户的下载 URL 若以 match 开头，则把该前缀替换为 replacement（按顺序首个命中生效）
+// 在更新检查 API / 下载接口 / 内测商店 / 应用商店输出时改写，库里存的 URL 不变
+export interface AccelerateRule {
+  id: string
+  software: string
+  match: string
+  replacement: string
+  priority: number
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export const accelerateApi = {
+  list: (softwareId: string) => api.get<AccelerateRule[]>('/distribute/accelerate-rules/', { params: { software: softwareId } }),
+  create: (data: { software: string; match: string; replacement: string; priority?: number }) =>
+    api.post<AccelerateRule>('/distribute/accelerate-rules/', data),
+  update: (id: string, data: Partial<AccelerateRule>) => api.patch<AccelerateRule>(`/distribute/accelerate-rules/${id}/`, data),
+  delete: (id: string) => api.delete(`/distribute/accelerate-rules/${id}/`),
+}

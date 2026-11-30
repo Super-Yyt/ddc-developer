@@ -9,15 +9,6 @@ export interface GitHubAccount {
   created_at: string
 }
 
-export interface GitHubMirror {
-  id: string
-  name: string
-  base_url: string
-  is_active: boolean
-  priority: number
-  created_at: string
-}
-
 export interface GitHubRepo {
   id: number
   name: string
@@ -53,8 +44,11 @@ export const githubApi = {
   // 获取绑定信息
   getAccount: () => api.get<GitHubAccount | null>('/github/account/'),
   
-  // 获取授权 URL
-  getOAuthUrl: () => api.get<{auth_url: string}>('/github/oauth/'),
+  // 获取授权 URL（state 为后端签发的签名值，绑定当前用户）
+  getOAuthUrl: () => api.get<{auth_url: string; state: string; redirect_uri: string}>('/github/oauth/'),
+
+  // 回调页拿到 code/state 后调用，由后端校验 state 并完成绑定
+  bind: (code: string, state: string) => api.post<{success: boolean; account: GitHubAccount}>('/github/bind/', { code, state }),
   
   // 解绑
   unbind: () => api.delete('/github/account/unbind/'),
@@ -64,13 +58,4 @@ export const githubApi = {
   
   // 获取 Release 列表
   getReleases: (repo: string) => api.get<GitHubRelease[]>('/github/account/releases/', { params: { repo } }),
-  
-  // 加速镜像管理
-  getMirrors: () => api.get<GitHubMirror[]>('/github/mirrors/'),
-  createMirror: (data: Partial<GitHubMirror>) => api.post<GitHubMirror>('/github/mirrors/', data),
-  updateMirror: (id: string, data: Partial<GitHubMirror>) => api.put<GitHubMirror>(`/github/mirrors/${id}/`, data),
-  deleteMirror: (id: string) => api.delete(`/github/mirrors/${id}/`),
-  
-  // 获取加速 URL
-  getAcceleratedUrl: (url: string) => api.get('/github/accelerate/', { params: { url } }),
 }

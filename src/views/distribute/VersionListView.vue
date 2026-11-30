@@ -14,9 +14,15 @@
         <h1 class="text-3xl font-bold tracking-tight">版本管理</h1>
         <p class="text-muted-foreground">管理 {{ software?.name }} 的版本发布</p>
       </div>
-      <Button @click="openCreateDialog">
-        <Plus class="mr-2 h-4 w-4" />发布新版本
-      </Button>
+      <div class="flex items-center gap-2">
+        <Button variant="outline" @click="openAccelDialog" title="配置下载地址的前缀替换规则：分发给用户的下载链接（更新 API / 应用商店）会自动改写">
+          <Zap class="mr-2 h-4 w-4" />加速源
+          <Badge v-if="activeAccelCount" variant="secondary" class="ml-2 px-1.5">{{ activeAccelCount }}</Badge>
+        </Button>
+        <Button @click="openCreateDialog">
+          <Plus class="mr-2 h-4 w-4" />发布新版本
+        </Button>
+      </div>
     </div>
 
     <!-- 版本列表 -->
@@ -110,8 +116,8 @@
         <DialogOverlay class="fixed inset-0 z-50 bg-black/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogContent
           class="fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg max-h-[90vh] overflow-y-auto"
-          @interact-outside="onInteractOutside"
-          @escape-key-down="onEscapeKeyDown"
+          @interact-outside.prevent
+          @escape-key-down.prevent
         >
           <DialogHeader>
             <DialogTitle>{{ editingVersion ? '编辑版本' : '发布新版本' }}</DialogTitle>
@@ -308,10 +314,14 @@
           <div class="space-y-4 py-4">
             <div class="space-y-2">
               <Label>选择存储</Label>
-              <select v-model="selectedStorageId" @change="onStorageChange" @mousedown.stop @click.stop class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <option value="">请选择存储</option>
-                <option v-for="s in availableStorages" :key="s.id" :value="s.id">{{ s.name }} ({{ getStorageTypeLabel(s.storage_type) }})</option>
-              </select>
+              <Select :model-value="selectedStorageId" @update:model-value="onStorageSelect">
+                <SelectTrigger class="w-full">
+                  <SelectValue placeholder="请选择存储" />
+                </SelectTrigger>
+                <SelectContent class="z-[200]">
+                  <SelectItem v-for="s in availableStorages" :key="s.id" :value="s.id">{{ s.name }} ({{ getStorageTypeLabel(s.storage_type) }})</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div v-if="selectedStorageId" class="space-y-2">
               <div class="flex items-center gap-2">
@@ -374,12 +384,20 @@
               <Button variant="outline" @click="router.push('/profile')">前往设置</Button>
             </div>
             <template v-else>
-              <div class="space-y-2">
+              <div v-if="githubReposError" class="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-center text-sm">
+                <p class="text-destructive mb-2">{{ githubReposError }}</p>
+                <Button variant="outline" size="sm" @click="router.push('/profile')">前往个人中心检查 GitHub 绑定</Button>
+              </div>
+              <div v-else class="space-y-2">
                 <Label>选择仓库</Label>
-                <select v-model="selectedGithubRepo" @change="onGithubRepoChange" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" @mousedown.stop @click.stop>
-                  <option value="">请选择仓库</option>
-                  <option v-for="repo in githubRepos" :key="repo.id" :value="repo.full_name">{{ repo.full_name }}</option>
-                </select>
+                <Select :model-value="selectedGithubRepo" @update:model-value="onGithubRepoSelect">
+                  <SelectTrigger class="w-full">
+                    <SelectValue placeholder="请选择仓库" />
+                  </SelectTrigger>
+                  <SelectContent class="z-[200]">
+                    <SelectItem v-for="repo in githubRepos" :key="repo.id" :value="repo.full_name">{{ repo.full_name }}</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div v-if="loadingGithubReleases" class="flex justify-center py-4">
                 <Loader2 class="h-6 w-6 animate-spin" />
@@ -429,11 +447,95 @@
         </DialogContent>
       </DialogPortal>
     </DialogRoot>
+
+    <!-- 下载加速源配置对话框 -->
+    <DialogRoot :open="showAccelDialog" @update:open="(v) => { if (!v) closeAccelDialog() }">
+      <DialogPortal>
+        <DialogOverlay class="fixed inset-0 z-[130] bg-black/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+        <DialogContent class="fixed left-[50%] top-[50%] z-[131] grid w-full max-w-2xl translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg max-h-[85vh] overflow-y-auto" @interact-outside.prevent>
+          <DialogHeader>
+            <DialogTitle>下载加速源</DialogTitle>
+            <DialogDescription>
+              按「前缀替换」改写分发给用户的下载地址：更新检查 API、下载接口、内测商店、应用商店全部生效。
+              规则即时生效、无需重新发布版本；版本里保存的仍是原始地址。
+            </DialogDescription>
+          </DialogHeader>
+          <div class="space-y-4 py-4">
+            <div v-if="loadingAccel" class="flex justify-center py-6">
+              <Loader2 class="h-6 w-6 animate-spin" />
+            </div>
+            <template v-else>
+              <div v-if="accelRules.length === 0" class="text-center py-6 text-sm text-muted-foreground border border-dashed rounded-lg">
+                暂无规则，在下方添加。例如把
+                <code class="bg-muted px-1 py-0.5 rounded">https://github.com</code> 替换为
+                <code class="bg-muted px-1 py-0.5 rounded">https://go.649446.xyz/https://github.com</code>
+              </div>
+              <div v-else class="space-y-2">
+                <div v-for="(rule, idx) in accelRules" :key="rule.id" class="flex items-center gap-3 p-3 rounded-lg border" :class="rule.is_active ? '' : 'opacity-60'">
+                  <Checkbox :model-value="rule.is_active" @update:model-value="(v: boolean | 'indeterminate') => toggleAccelRule(rule, v === true)" :title="rule.is_active ? '停用' : '启用'" />
+                  <div class="flex-1 min-w-0 text-sm">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <Badge variant="outline" class="font-mono text-xs">#{{ idx + 1 }}</Badge>
+                      <code class="bg-muted px-1.5 py-0.5 rounded truncate max-w-[260px]" :title="rule.match">{{ rule.match }}</code>
+                      <ArrowRight class="h-4 w-4 text-muted-foreground shrink-0" />
+                      <code class="bg-muted px-1.5 py-0.5 rounded truncate max-w-[260px]" :title="rule.replacement">{{ rule.replacement }}</code>
+                    </div>
+                  </div>
+                  <Button variant="ghost" size="icon" class="h-8 w-8 text-destructive" title="删除规则" @click="deleteAccelRule(rule)">
+                    <Trash2 class="h-4 w-4" />
+                  </Button>
+                </div>
+                <p class="text-xs text-muted-foreground">按顺序匹配，首个命中的规则生效。</p>
+              </div>
+            </template>
+
+            <div class="border-t pt-4 space-y-3">
+              <h4 class="font-medium">添加规则</h4>
+              <div class="grid grid-cols-[1fr_auto_2fr] gap-2 items-start">
+                <div class="space-y-1">
+                  <Label class="text-xs">匹配前缀</Label>
+                  <Input v-model="accelForm.match" placeholder="https://github.com" />
+                </div>
+                <ArrowRight class="h-4 w-4 mt-7 text-muted-foreground" />
+                <div class="space-y-1">
+                  <Label class="text-xs">替换为</Label>
+                  <Input v-model="accelForm.replacement" placeholder="https://go.649446.xyz/https://github.com" />
+                </div>
+              </div>
+              <p class="text-xs text-muted-foreground">下载 URL 以「匹配前缀」开头时，把该前缀换成「替换为」，其余部分保持不变。</p>
+              <div class="space-y-1">
+                <Label class="text-xs">预览</Label>
+                <Input v-model="accelPreviewInput" placeholder="粘贴一个下载地址，实时查看替换结果" />
+                <p v-if="accelPreviewInput.trim()" class="text-xs break-all font-mono">
+                  <span class="text-muted-foreground">结果：</span>
+                  <span :class="accelPreview.hit ? 'text-green-600' : 'text-muted-foreground'">{{ accelPreview.url }}</span>
+                  <span v-if="accelPreview.hit" class="text-muted-foreground ml-1">（命中规则 #{{ accelPreview.hit }}）</span>
+                  <span v-else class="text-muted-foreground ml-1">（未命中启用中的规则，原样返回）</span>
+                </p>
+              </div>
+              <div class="flex justify-end">
+                <Button size="sm" :disabled="savingAccel || !accelForm.match.trim() || !accelForm.replacement.trim()" @click="addAccelRule">
+                  <Loader2 v-if="savingAccel" class="mr-2 h-4 w-4 animate-spin" />
+                  <Plus v-else class="mr-2 h-4 w-4" />添加规则
+                </Button>
+              </div>
+            </div>
+
+            <div class="text-xs text-muted-foreground border rounded-md p-3 bg-muted/50">
+              注意：S3 / OSS / COS 等预签名链接的签名与域名绑定，改写后会失效，系统会自动跳过带签名的链接；请只为公开直链或 GitHub 等固定地址配置规则。
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" @click="closeAccelDialog">完成</Button>
+          </DialogFooter>
+        </DialogContent>
+      </DialogPortal>
+    </DialogRoot>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   DialogRoot, DialogPortal, DialogOverlay, DialogContent,
@@ -446,9 +548,11 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Textarea } from '@/components/ui/textarea'
-import { softwareApi, versionApi, channelApi, storageApi, type Software, type Version, type VersionAsset, type Channel, type StorageBackend } from '@/api/distribute'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Checkbox } from '@/components/ui/checkbox'
+import { softwareApi, versionApi, channelApi, storageApi, accelerateApi, type Software, type Version, type VersionAsset, type Channel, type StorageBackend, type AccelerateRule } from '@/api/distribute'
 import { githubApi, type GitHubAccount, type GitHubRepo, type GitHubRelease, type GitHubAsset } from '@/api/github'
-import { Plus, GitBranch, Loader2, MoreVertical, Edit, Trash2, Rocket, Archive, Download, Tag, ChevronRight, Link, Percent, HardDrive, ArrowUp, Folder, File, Github } from 'lucide-vue-next'
+import { Plus, GitBranch, Loader2, MoreVertical, Edit, Trash2, Rocket, Archive, Download, Tag, ChevronRight, Link, Percent, HardDrive, ArrowUp, Folder, File, Github, Zap, ArrowRight } from 'lucide-vue-next'
 
 const route = useRoute()
 const router = useRouter()
@@ -483,11 +587,32 @@ const activeAssetIndex = ref<number>(-1) // -1 表示填充到通用字段，>=0
 const showGithubReleaseSelector = ref(false)
 const githubAccount = ref<GitHubAccount | null>(null)
 const githubRepos = ref<GitHubRepo[]>([])
+const githubReposError = ref('')
 const selectedGithubRepo = ref('')
 const loadingGithubReleases = ref(false)
 const githubReleases = ref<GitHubRelease[]>([])
 const selectedGithubRelease = ref<GitHubRelease | null>(null)
 const selectedGithubAsset = ref<GitHubAsset | null>(null)
+
+// 下载加速源（前缀替换规则，见后端 distribute/accelerate.py）
+const showAccelDialog = ref(false)
+const loadingAccel = ref(false)
+const savingAccel = ref(false)
+const accelRules = ref<AccelerateRule[]>([])
+const accelForm = ref({ match: '', replacement: '' })
+const accelPreviewInput = ref('')
+const activeAccelCount = computed(() => accelRules.value.filter(r => r.is_active).length)
+// 与后端一致：启用中的规则按顺序做前缀匹配，首个命中生效
+const accelPreview = computed(() => {
+  const url = accelPreviewInput.value.trim()
+  for (let i = 0; i < accelRules.value.length; i++) {
+    const rule = accelRules.value[i]!
+    if (rule.is_active && url.startsWith(rule.match)) {
+      return { url: rule.replacement + url.slice(rule.match.length), hit: i + 1 }
+    }
+  }
+  return { url, hit: 0 }
+})
 
 const form = ref({
   version: '',
@@ -507,26 +632,29 @@ const form = ref({
 async function loadData() {
   loading.value = true
   try {
-    const [softwareRes, versionsRes, channelsRes, storagesRes, githubAccountRes] = await Promise.all([
+    const [softwareRes, versionsRes, channelsRes, storagesRes, githubAccountRes, accelRes] = await Promise.all([
       softwareApi.get(softwareId),
       softwareApi.versions(softwareId),
       softwareApi.channels(softwareId),
       storageApi.list(),
       githubApi.getAccount().catch(() => ({ data: null })),
+      accelerateApi.list(softwareId).catch(() => ({ data: [] as AccelerateRule[] })),
     ])
     software.value = softwareRes.data
     versions.value = versionsRes.data
     channels.value = channelsRes.data
     availableStorages.value = storagesRes.data.filter((s: StorageBackend) => s.is_active)
     githubAccount.value = githubAccountRes.data
+    accelRules.value = accelRes.data
     
     // 如果已绑定 GitHub，加载仓库列表
     if (githubAccount.value) {
       try {
         const reposRes = await githubApi.getRepos()
         githubRepos.value = reposRes.data
-      } catch (e) {
+      } catch (e: any) {
         console.error('加载 GitHub 仓库失败', e)
+        githubReposError.value = e.response?.data?.error || '加载 GitHub 仓库失败，请稍后重试'
       }
     }
     await nextTick()
@@ -643,18 +771,6 @@ function onDialogOpenChange(val: boolean) {
   dialogOpen.value = val
   if (!val) {
     editingVersion.value = null
-  }
-}
-
-function onInteractOutside(event: Event) {
-  if (ignoreDialogClose) {
-    event.preventDefault()
-  }
-}
-
-function onEscapeKeyDown(event: Event) {
-  if (ignoreDialogClose) {
-    event.preventDefault()
   }
 }
 
@@ -778,6 +894,85 @@ function openGithubForAsset(index: number) {
   showGithubReleaseSelector.value = true
 }
 
+// shadcn Select 选中后同步状态（替代原生 <select> 的 @change）
+function onStorageSelect(value: any) {
+  selectedStorageId.value = value == null ? '' : String(value)
+  onStorageChange()
+}
+
+function onGithubRepoSelect(value: any) {
+  selectedGithubRepo.value = value == null ? '' : String(value)
+  onGithubRepoChange()
+}
+
+// 下载加速源
+function accelErrMsg(e: any, fallback: string) {
+  const d = e.response?.data
+  if (d && typeof d === 'object') {
+    return Object.entries(d).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`).join('\n')
+  }
+  return d?.detail || d?.error || e.message || fallback
+}
+
+async function loadAccelRules() {
+  loadingAccel.value = true
+  try {
+    const res = await accelerateApi.list(softwareId)
+    accelRules.value = res.data
+  } catch (e: any) {
+    alert('加载加速规则失败: ' + accelErrMsg(e, '未知错误'))
+  } finally {
+    loadingAccel.value = false
+  }
+}
+
+async function openAccelDialog() {
+  showAccelDialog.value = true
+  await loadAccelRules()
+}
+
+function closeAccelDialog() {
+  showAccelDialog.value = false
+  accelForm.value = { match: '', replacement: '' }
+  accelPreviewInput.value = ''
+}
+
+async function addAccelRule() {
+  savingAccel.value = true
+  try {
+    await accelerateApi.create({
+      software: softwareId,
+      match: accelForm.value.match.trim(),
+      replacement: accelForm.value.replacement.trim(),
+    })
+    accelForm.value = { match: '', replacement: '' }
+    await loadAccelRules()
+  } catch (e: any) {
+    alert('添加失败:\n' + accelErrMsg(e, '未知错误'))
+  } finally {
+    savingAccel.value = false
+  }
+}
+
+async function toggleAccelRule(rule: AccelerateRule, active: boolean) {
+  try {
+    await accelerateApi.update(rule.id, { is_active: active })
+    await loadAccelRules()
+  } catch (e: any) {
+    alert('更新失败: ' + accelErrMsg(e, '未知错误'))
+  }
+}
+
+async function deleteAccelRule(rule: AccelerateRule) {
+  if (!confirm(`删除规则「${rule.match}」？分发给用户的下载地址将不再改写。`)) return
+  try {
+    await accelerateApi.delete(rule.id)
+    await loadAccelRules()
+  } catch (e: any) {
+    alert('删除失败: ' + accelErrMsg(e, '未知错误'))
+  }
+}
+
 // 存储文件选择器相关函数
 function closeStorageSelector() {
   showStorageFileSelector.value = false
@@ -864,6 +1059,7 @@ function closeGithubSelector() {
   githubReleases.value = []
   selectedGithubRelease.value = null
   selectedGithubAsset.value = null
+  githubReposError.value = ''
 }
 
 async function onGithubRepoChange() {

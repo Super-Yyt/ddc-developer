@@ -187,7 +187,11 @@
                     {{ repo.full_name }} {{ repo.private ? '(私有)' : '' }}
                   </option>
                 </select>
-                <p v-if="githubRepos.length === 0 && !loadingGithubRepos" class="text-sm text-muted-foreground">
+                <p v-if="githubReposError" class="text-sm text-destructive">
+                  {{ githubReposError }}
+                  <router-link to="/profile" class="underline ml-1">前往个人中心检查 GitHub 绑定</router-link>
+                </p>
+                <p v-else-if="githubRepos.length === 0 && !loadingGithubRepos" class="text-sm text-muted-foreground">
                   未找到 GitHub 仓库，请先在个人中心绑定 GitHub 账号
                 </p>
                 <div class="flex items-center gap-2 text-sm text-muted-foreground">
@@ -265,6 +269,7 @@ const screenshots = ref<string[]>([])
 const repoSource = ref<'none' | 'gitea' | 'github' | 'software'>('none')
 const giteaRepos = ref<GiteaRepo[]>([])
 const githubRepos = ref<{id: number; name: string; full_name: string; html_url: string; private: boolean}[]>([])
+const githubReposError = ref('')
 const loadingGiteaRepos = ref(false)
 const loadingGithubRepos = ref(false)
 
@@ -379,16 +384,16 @@ async function loadGiteaRepos() {
 
 async function loadGithubRepos() {
   loadingGithubRepos.value = true
+  githubReposError.value = ''
   try {
     const res = await githubApi.getRepos()
     githubRepos.value = res.data || []
   } catch (e: any) {
-    // 未绑定 GitHub 时静默失败
-    if (e.response?.status === 400) {
-      githubRepos.value = []
-    } else {
-      console.error('获取 GitHub 仓库列表失败:', e.response?.data?.error || e.message)
-      githubRepos.value = []
+    githubRepos.value = []
+    // 未绑定 GitHub（400）时静默失败；其它错误（授权失效 / 限流等）显示后端返回的可读信息
+    if (e.response?.status !== 400) {
+      githubReposError.value = e.response?.data?.error || '获取 GitHub 仓库列表失败'
+      console.error('获取 GitHub 仓库列表失败:', githubReposError.value)
     }
   } finally {
     loadingGithubRepos.value = false

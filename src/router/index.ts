@@ -8,6 +8,7 @@ const router = createRouter({
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { guest: true } },
     { path: '/callback', name: 'callback', component: () => import('@/views/CallbackView.vue') },
     { path: '/gitea/callback', name: 'gitea-callback', component: () => import('@/views/GiteaCallbackView.vue') },
+    { path: '/github/callback', name: 'github-callback', component: () => import('@/views/GithubCallbackView.vue') },
     {
       path: '/admin-panel',
       component: () => import('@/views/admin/AdminLayout.vue'),
@@ -39,8 +40,8 @@ const router = createRouter({
         { path: 'distribute/announcements', name: 'distribute-announcements', component: () => import('@/views/distribute/AnnouncementListView.vue') },
         // 遥测模块
         { path: 'telemetry', name: 'telemetry', component: () => import('@/views/telemetry/TelemetryListView.vue') },
-        { path: 'telemetry/visual-metrics', name: 'visual-metrics', component: () => import('@/views/telemetry/VisualMetricDashboard.vue') },
-        { path: 'telemetry/visual-editor/:id?', name: 'visual-editor', component: () => import('@/views/telemetry/VisualMetricEditor.vue') },
+        { path: 'telemetry/widgets', name: 'telemetry-widgets', component: () => import('@/views/telemetry/WidgetDashboardView.vue') },
+        { path: 'telemetry/widgets-editor/:id?', name: 'telemetry-widget-editor', component: () => import('@/views/telemetry/WidgetEditorView.vue') },
         // 云配置模块
         { path: 'config', name: 'config', component: () => import('@/views/config/ConfigListView.vue') },
         // 商店模块

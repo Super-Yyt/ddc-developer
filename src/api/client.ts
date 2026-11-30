@@ -25,6 +25,9 @@ api.interceptors.response.use(
         if (!refreshToken) throw new Error('No refresh token')
         const response = await axios.post(`${API_BASE_URL}/accounts/token/refresh/`, { refresh: refreshToken })
         localStorage.setItem('access_token', response.data.access)
+        // 后端 ROTATE_REFRESH_TOKENS=True：每次刷新都会下发新的 refresh token。
+        // 之前只保存 access、丢弃新 refresh，初始登录 7 天后 refresh 过期，用户就会被强制登出。
+        if (response.data.refresh) localStorage.setItem('refresh_token', response.data.refresh)
         originalRequest.headers.Authorization = `Bearer ${response.data.access}`
         return api(originalRequest)
       } catch { localStorage.clear(); window.location.href = '/login' }

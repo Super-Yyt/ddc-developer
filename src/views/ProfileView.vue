@@ -68,9 +68,15 @@
               <p class="font-medium">{{ githubAccount.github_name || githubAccount.github_login }}</p>
               <p class="text-sm text-muted-foreground">@{{ githubAccount.github_login }}</p>
             </div>
-            <Button variant="outline" size="sm" @click="handleUnbindGithub" :disabled="unlinking">
-              <Unlink class="mr-2 h-4 w-4" />解绑
-            </Button>
+            <div class="flex gap-2">
+              <Button variant="outline" size="sm" @click="handleBindGithub" :disabled="linking" title="GitHub 授权失效或想换账号时，重新走一遍授权即可覆盖">
+                <Loader2 v-if="linking" class="mr-2 h-4 w-4 animate-spin" />
+                <Github v-else class="mr-2 h-4 w-4" />重新授权
+              </Button>
+              <Button variant="outline" size="sm" @click="handleUnbindGithub" :disabled="unlinking">
+                <Unlink class="mr-2 h-4 w-4" />解绑
+              </Button>
+            </div>
           </div>
           <p class="text-xs text-muted-foreground">
             绑定时间: {{ formatDate(githubAccount.created_at) }}
@@ -128,51 +134,6 @@
       </CardContent>
     </Card>
 
-    <!-- GitHub 加速镜像 -->
-    <Card>
-      <CardHeader>
-        <div class="flex items-center justify-between">
-          <div>
-            <CardTitle>GitHub 加速镜像</CardTitle>
-            <CardDescription>配置自定义加速域名，加快 GitHub 文件下载速度</CardDescription>
-          </div>
-          <Button size="sm" @click="showAddMirrorDialog = true">
-            <Plus class="mr-2 h-4 w-4" />添加镜像
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div v-if="loadingMirrors" class="flex justify-center py-4">
-          <Loader2 class="h-6 w-6 animate-spin" />
-        </div>
-        <div v-else-if="mirrors.length === 0" class="text-center py-8 text-muted-foreground">
-          <Server class="h-12 w-12 mx-auto mb-4 opacity-50" />
-          <p>暂无加速镜像配置</p>
-          <p class="text-xs mt-2">添加镜像后，GitHub 文件下载将自动使用加速</p>
-        </div>
-        <div v-else class="space-y-3">
-          <div v-for="mirror in mirrors" :key="mirror.id" class="flex items-center justify-between p-3 rounded-lg border">
-            <div class="flex items-center gap-3">
-              <div :class="['h-2 w-2 rounded-full', mirror.is_active ? 'bg-green-500' : 'bg-gray-400']" />
-              <div>
-                <p class="font-medium">{{ mirror.name }}</p>
-                <p class="text-xs text-muted-foreground">{{ mirror.base_url }}</p>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="text-xs text-muted-foreground">优先级: {{ mirror.priority }}</span>
-              <Button variant="ghost" size="icon" class="h-8 w-8" @click="editMirror(mirror)">
-                <Pencil class="h-4 w-4" />
-              </Button>
-              <Button variant="ghost" size="icon" class="h-8 w-8 text-destructive" @click="deleteMirror(mirror.id)">
-                <Trash2 class="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-
     <!-- 账号信息 -->
     <Card>
       <CardHeader>
@@ -209,41 +170,6 @@
       </CardContent>
     </Card>
 
-    <!-- 添加/编辑镜像对话框 -->
-    <Dialog :open="showAddMirrorDialog" @update:open="(v) => { if (!v) closeMirrorDialog() }">
-      <DialogContent class="sm:max-w-[400px]">
-        <DialogHeader>
-          <DialogTitle>{{ editingMirror ? '编辑镜像' : '添加镜像' }}</DialogTitle>
-          <DialogDescription>配置 GitHub 加速镜像</DialogDescription>
-        </DialogHeader>
-        <div class="space-y-4 py-4">
-          <div class="space-y-2">
-            <Label>镜像名称</Label>
-            <Input v-model="mirrorForm.name" placeholder="如: ghproxy" />
-          </div>
-          <div class="space-y-2">
-            <Label>基础 URL</Label>
-            <Input v-model="mirrorForm.base_url" placeholder="如: https://mirror.ghproxy.com" />
-            <p class="text-xs text-muted-foreground">下载链接会拼接为: {基础URL}/{原始URL}</p>
-          </div>
-          <div class="space-y-2">
-            <Label>优先级</Label>
-            <Input v-model.number="mirrorForm.priority" type="number" placeholder="数字越小越优先" />
-          </div>
-          <div class="flex items-center gap-2">
-            <input type="checkbox" id="mirror-active" v-model="mirrorForm.is_active" class="rounded" />
-            <Label for="mirror-active">启用</Label>
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" @click="closeMirrorDialog">取消</Button>
-          <Button :disabled="savingMirror" @click="saveMirror">
-            <Loader2 v-if="savingMirror" class="mr-2 h-4 w-4 animate-spin" />
-            保存
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   </div>
 </template>
 
@@ -255,12 +181,11 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { 
-  User, LogOut, Save, Github, Loader2, Unlink, Plus, 
-  Server, Pencil, Trash2, GitBranch, ExternalLink, ShieldCheck 
+  User, LogOut, Save, Github, Loader2, Unlink,
+  GitBranch, ExternalLink, ShieldCheck 
 } from 'lucide-vue-next'
-import { githubApi, type GitHubAccount, type GitHubMirror } from '@/api/github'
+import { githubApi, type GitHubAccount } from '@/api/github'
 import { giteaApi, type GiteaAccount } from '@/api/gitea'
 
 const router = useRouter()
@@ -280,19 +205,6 @@ const giteaAccount = ref<GiteaAccount | null>(null)
 const giteaLinking = ref(false)
 const giteaUnlinking = ref(false)
 
-// 加速镜像
-const loadingMirrors = ref(false)
-const mirrors = ref<GitHubMirror[]>([])
-const showAddMirrorDialog = ref(false)
-const editingMirror = ref<GitHubMirror | null>(null)
-const savingMirror = ref(false)
-const mirrorForm = ref({
-  name: '',
-  base_url: '',
-  is_active: true,
-  priority: 0,
-})
-
 onMounted(async () => {
   if (!authStore.user) await authStore.fetchUser()
   form.value = { nickname: authStore.user?.nickname || '', phone: authStore.user?.phone || '', bio: authStore.user?.bio || '' }
@@ -301,13 +213,14 @@ onMounted(async () => {
   await loadGithubAccount()
   // 加载 Gitea 绑定信息
   await loadGiteaAccount()
-  await loadMirrors()
 
   // 检查 OAuth 回调结果
   const githubResult = route.query.github
   if (githubResult === 'success') {
     alert('GitHub 绑定成功！')
     router.replace({ query: {} })
+    // 绑定在回调页已完成，这里刷新以显示新账号信息
+    await loadGithubAccount()
   } else if (githubResult === 'error') {
     alert('GitHub 绑定失败: ' + route.query.msg)
     router.replace({ query: {} })
@@ -342,16 +255,6 @@ async function loadGiteaAccount() {
     giteaAccount.value = res.data
   } finally {
     loadingGitea.value = false
-  }
-}
-
-async function loadMirrors() {
-  loadingMirrors.value = true
-  try {
-    const res = await githubApi.getMirrors()
-    mirrors.value = res.data
-  } finally {
-    loadingMirrors.value = false
   }
 }
 
@@ -405,54 +308,6 @@ async function handleUnbindGitea() {
     alert('解绑失败: ' + (e.response?.data?.error || e.message))
   } finally {
     giteaUnlinking.value = false
-  }
-}
-
-function editMirror(mirror: GitHubMirror) {
-  editingMirror.value = mirror
-  mirrorForm.value = {
-    name: mirror.name,
-    base_url: mirror.base_url,
-    is_active: mirror.is_active,
-    priority: mirror.priority,
-  }
-  showAddMirrorDialog.value = true
-}
-
-function closeMirrorDialog() {
-  showAddMirrorDialog.value = false
-  editingMirror.value = null
-  mirrorForm.value = { name: '', base_url: '', is_active: true, priority: 0 }
-}
-
-async function saveMirror() {
-  if (!mirrorForm.value.name || !mirrorForm.value.base_url) {
-    alert('请填写完整信息')
-    return
-  }
-  savingMirror.value = true
-  try {
-    if (editingMirror.value) {
-      await githubApi.updateMirror(editingMirror.value.id, mirrorForm.value)
-    } else {
-      await githubApi.createMirror(mirrorForm.value)
-    }
-    closeMirrorDialog()
-    await loadMirrors()
-  } catch (e: any) {
-    alert('保存失败: ' + (e.response?.data?.error || e.message))
-  } finally {
-    savingMirror.value = false
-  }
-}
-
-async function deleteMirror(id: string) {
-  if (!confirm('确定要删除这个镜像吗？')) return
-  try {
-    await githubApi.deleteMirror(id)
-    await loadMirrors()
-  } catch (e: any) {
-    alert('删除失败: ' + (e.response?.data?.error || e.message))
   }
 }
 
