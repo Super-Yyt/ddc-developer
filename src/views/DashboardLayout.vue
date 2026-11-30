@@ -110,7 +110,6 @@
                   ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
               ]"
-              @click="mobileMenuOpen = false"
             >
               <Settings2 class="h-4 w-4" />
               {{ t('dashboard.nav.cloudConfig') }}
@@ -123,7 +122,6 @@
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 ]"
-                @click="mobileMenuOpen = false"
               >
                 <Activity class="h-4 w-4" />
                 {{ t('dashboard.nav.telemetry') }}
@@ -562,10 +560,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, onUnmounted } from 'vue'
+import { ref, onMounted, computed, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import api from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notification'
 import { Button } from '@/components/ui/button'
@@ -587,38 +584,56 @@ const dynamicOpen = ref(true)
 const storeOpen = ref(true)
 const osgamesOpen = ref(true)
 
+// 移动端抽屉：路由变化（含浏览器前进/后退）自动关闭；打开时锁定背景滚动
+watch(() => route.fullPath, () => { mobileMenuOpen.value = false })
+watch(mobileMenuOpen, open => { document.body.style.overflow = open ? 'hidden' : '' })
+function onKeydown(e: KeyboardEvent) { if (e.key === 'Escape') mobileMenuOpen.value = false }
+
+let notificationTimer: ReturnType<typeof setInterval> | undefined
+
 onMounted(() => {
   notificationStore.fetchNotifications()
-  // 每 30 秒轮询一次通知
-  const timer = setInterval(() => notificationStore.fetchNotifications(), 30000)
-  onUnmounted(() => clearInterval(timer))
+  window.addEventListener('keydown', onKeydown)
+  // 每 30 秒轮询一次通知（仅页面可见时，避免后台标签页空转）
+  notificationTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') notificationStore.fetchNotifications()
+  }, 30000)
+})
+
+onUnmounted(() => {
+  if (notificationTimer !== undefined) clearInterval(notificationTimer)
+  window.removeEventListener('keydown', onKeydown)
+  document.body.style.overflow = ''
 })
 
 function toggleTheme() {
   themeStore.toggleTheme()
 }
 
+// 页面标题映射（值为完整 i18n key；通知中心/云配置复用 dashboard.nav.* 已有 key）
 const pageTitleKeys: Record<string, string> = {
-  '/dashboard/dynamic': 'dynamic',
-  '/dashboard/oauth2/applications': 'oauth',
-  '/dashboard/osgames/games': 'myGames',
-  '/dashboard/osgames/manage': 'manageGames',
-  '/dashboard/osgames/categories': 'gameCategories',
-  '/dashboard/distribute/storages': 'storages',
-  '/dashboard/distribute/softwares': 'softwares',
-  '/dashboard/distribute/announcements': 'announcements',
-  '/dashboard/telemetry': 'telemetry',
-  '/dashboard/store/manage': 'manageStore',
-  '/dashboard/store/my-apps': 'myApps',
-  '/dashboard/store': 'store',
-  '/dashboard': 'overview',
+  '/dashboard': 'dashboard.titles.overview',
+  '/dashboard/dynamic': 'dashboard.titles.dynamic',
+  '/dashboard/notifications': 'dashboard.nav.notifications',
+  '/dashboard/config': 'dashboard.nav.cloudConfig',
+  '/dashboard/telemetry': 'dashboard.titles.telemetry',
+  '/dashboard/oauth2/applications': 'dashboard.titles.oauth',
+  '/dashboard/distribute/storages': 'dashboard.titles.storages',
+  '/dashboard/distribute/softwares': 'dashboard.titles.softwares',
+  '/dashboard/distribute/announcements': 'dashboard.titles.announcements',
+  '/dashboard/store': 'dashboard.titles.store',
+  '/dashboard/store/my-apps': 'dashboard.titles.myApps',
+  '/dashboard/store/manage': 'dashboard.titles.manageStore',
+  '/dashboard/osgames/games': 'dashboard.titles.myGames',
+  '/dashboard/osgames/manage': 'dashboard.titles.manageGames',
+  '/dashboard/osgames/categories': 'dashboard.titles.gameCategories',
 }
+// 按路径长度降序做最长前缀匹配
+const pageTitleEntries = Object.entries(pageTitleKeys).sort((a, b) => b[0].length - a[0].length)
 
 const currentPageTitle = computed(() => {
-  for (const [path, key] of Object.entries(pageTitleKeys)) {
-    if (route.path.startsWith(path)) return t(`dashboard.titles.${key}`)
-  }
-  return t('dashboard.titles.overview')
+  const match = pageTitleEntries.find(([path]) => route.path.startsWith(path))
+  return t(match ? match[1] : 'dashboard.titles.overview')
 })
 
 async function handleLogout() {

@@ -9,7 +9,7 @@
           {{ widgetId ? '编辑卡片' : '新建卡片' }}
         </h1>
       </div>
-      <Button @click="save" :disabled="saving">
+      <Button @click="save" :disabled="saving || !softwareId">
         <Loader2 v-if="saving" class="w-4 h-4 mr-2 animate-spin" />
         保存
       </Button>
@@ -62,8 +62,9 @@
             spellcheck="false"
           />
           <p class="text-xs text-muted-foreground">
-            必须定义 transform(data) 函数；在查看者浏览器的 Web Worker 中运行，
-            无 DOM、无网络访问，超时 3 秒。返回纯数据，由上方选择的组件渲染。
+            必须定义 transform(data) 函数；在查看者浏览器的 Web Worker 中运行：无 DOM、读不到 localStorage，
+            但与页面同源、仍可发起网络请求，因此卡片代码会被当作可信代码在所有成员浏览器中执行，请仅由 owner/admin 编写；超时 3 秒。
+            返回纯数据，由上方选择的组件渲染。
           </p>
         </div>
       </div>
@@ -104,14 +105,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Loader2, Play, AlertTriangle } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { widgetsApi, fetchWidgetData, type TelemetryWidget, type WidgetDataConfig, type WidgetSource, type WidgetComponent } from '@/api/telemetryWidget'
+import { widgetsApi, fetchWidgetData, type TelemetryWidget, type WidgetDataConfig, type WidgetComponent } from '@/api/telemetryWidget'
 import { runWidgetCode } from './utils/runWidgetCode'
 import WidgetRenderer from './components/widgets/WidgetRenderer.vue'
 
 const route = useRoute()
 const router = useRouter()
 const widgetId = computed(() => (route.params.id as string) || '')
-const softwareId = computed(() => (route.query.software as string) || '')
+// 以 ref 持有软件 ID：编辑态若 URL 未带 ?software=，则从卡片自身的 software 字段回退
+const softwareId = ref((route.query.software as string) || '')
 
 const form = ref<{
   title: string
@@ -147,17 +149,33 @@ const previewWidget = computed<TelemetryWidget>(() => ({
   updated_at: '',
 }))
 
+// 统一提取后端错误文案：error / detail / 整个响应对象 / Error.message
+function getErrMsg(e: unknown): string {
+  const resp = (e as any)?.response?.data
+  if (resp && typeof resp === 'object') {
+    if (resp.error) return typeof resp.error === 'string' ? resp.error : JSON.stringify(resp.error)
+    if (resp.detail) return typeof resp.detail === 'string' ? resp.detail : JSON.stringify(resp.detail)
+    try { return JSON.stringify(resp) } catch { /* 忽略序列化失败 */ }
+  }
+  return e instanceof Error ? e.message : String(e)
+}
+
 async function load() {
   if (!widgetId.value) return
-  const resp = await widgetsApi.get(widgetId.value)
-  const w = resp.data
-  form.value = {
-    title: w.title,
-    component: w.component,
-    js_code: w.js_code,
-    data_config: w.data_config || { source: 'stats', params: {} },
+  try {
+    const resp = await widgetsApi.get(widgetId.value)
+    const w = resp.data
+    form.value = {
+      title: w.title,
+      component: w.component,
+      js_code: w.js_code,
+      data_config: w.data_config || { source: 'stats', params: {} },
+    }
+    paramsText.value = JSON.stringify(w.data_config?.params || {})
+    if (!softwareId.value) softwareId.value = String(w.software)
+  } catch (e) {
+    runError.value = '加载卡片失败：' + getErrMsg(e)
   }
-  paramsText.value = JSON.stringify(w.data_config?.params || {})
 }
 
 async function parseParams(): Promise<Record<string, unknown>> {
@@ -185,7 +203,7 @@ async function preview() {
       refreshKey.value++
     }
   } catch (e) {
-    runError.value = e instanceof Error ? e.message : String(e)
+    runError.value = getErrMsg(e)
   } finally {
     previewing.value = false
   }
@@ -206,7 +224,7 @@ async function save() {
     }
     router.push({ name: 'telemetry-widgets', query: { software: softwareId.value } })
   } catch (e) {
-    runError.value = e instanceof Error ? e.message : String(e)
+    runError.value = '保存失败：' + getErrMsg(e)
   } finally {
     saving.value = false
   }

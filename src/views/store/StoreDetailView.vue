@@ -40,11 +40,13 @@
           <Badge v-if="app.category_name" variant="outline">{{ app.category_name }}</Badge>
         </div>
         <div class="flex flex-wrap gap-3 mt-4">
-          <Button v-if="app.download_url" @click="handleDownload()">
-            <Download class="mr-2 h-4 w-4" />主下载<span v-if="app.current_version"> · v{{ app.current_version }}</span><span v-if="app.file_size"> · {{ formatSize(app.file_size) }}</span>
+          <Button v-if="app.download_url" :disabled="downloadingId !== null" @click="handleDownload()">
+            <Loader2 v-if="downloadingId === 'main'" class="mr-2 h-4 w-4 animate-spin" />
+            <Download v-else class="mr-2 h-4 w-4" />主下载<span v-if="app.current_version"> · v{{ app.current_version }}</span><span v-if="app.file_size"> · {{ formatSize(app.file_size) }}</span>
           </Button>
-          <Button v-for="download in app.downloads?.filter(item => item.id) || []" :key="`${download.version_id}-${download.id}`" variant="outline" @click="handleDownload(download)">
-            <Download class="mr-2 h-4 w-4" />{{ formatDownloadName(download) }} · {{ formatSize(download.file_size) }}
+          <Button v-for="download in app.downloads?.filter(item => item.id) || []" :key="`${download.version_id}-${download.id}`" variant="outline" :disabled="downloadingId !== null" @click="handleDownload(download)">
+            <Loader2 v-if="downloadingId === download.id" class="mr-2 h-4 w-4 animate-spin" />
+            <Download v-else class="mr-2 h-4 w-4" />{{ formatDownloadName(download) }} · {{ formatSize(download.file_size) }}
           </Button>
           <Button v-if="app.website_url" variant="outline" @click="openExternal(app.website_url)">
             <ExternalLink class="mr-2 h-4 w-4" />官网
@@ -297,12 +299,13 @@ import { Star, Package, Download, ExternalLink, Github, User, Loader2, MessageSq
 import { storeApi, type StoreApp, type StoreReview, type StoreDownload } from '@/api/store'
 
 const route = useRoute()
-const appId = route.params.id as string
+const appId = computed(() => route.params.id as string)
 const router = useRouter()
 const authStore = useAuthStore()
 
 const app = ref<StoreApp | null>(null)
 const appLoading = ref(true)
+const downloadingId = ref<string | null>(null)
 const currentUser = computed(() => authStore.user)
 const reviews = ref<StoreReview[]>([])
 const reviewsLoading = ref(false)
@@ -318,7 +321,7 @@ const feedbacksLoading = ref(false)
 async function loadApp() {
   appLoading.value = true
   try {
-    const res = await storeApi.appDetail(appId)
+    const res = await storeApi.appDetail(appId.value)
     app.value = res.data
     if (app.value?.user_review) {
       reviewForm.value = {
@@ -337,7 +340,7 @@ async function loadApp() {
 async function loadReviews() {
   reviewsLoading.value = true
   try {
-    const res = await storeApi.reviews(appId)
+    const res = await storeApi.reviews(appId.value)
     reviews.value = res.data
   } catch (e: any) {
     console.error('加载评论失败:', e)
@@ -351,14 +354,35 @@ function openExternal(url: string) {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
+// 统一错误文案：error → detail → 整个对象 JSON → e.message
+function errMsg(e: any): string {
+  const d = e?.response?.data
+  if (typeof d === 'string') return d
+  const picked = d?.error || d?.detail
+  if (picked) return typeof picked === 'string' ? picked : JSON.stringify(picked)
+  if (d && typeof d === 'object') return JSON.stringify(d)
+  return e?.message || '请求失败'
+}
+
 async function handleDownload(download?: StoreDownload) {
-  if (!app.value) return
+  if (!app.value || downloadingId.value) return
+  downloadingId.value = download?.id ?? 'main'
+  // 在用户手势调用栈内先占位打开窗口，避免 await 之后 window.open 被浏览器弹窗拦截
+  const w = window.open('', '_blank')
   try {
-    const response = await storeApi.downloadApp(appId, download)
-    window.open(response.data.download_url, '_blank', 'noopener,noreferrer')
+    const response = await storeApi.downloadApp(appId.value, download)
+    if (w) {
+      w.opener = null
+      w.location.href = response.data.download_url
+    } else {
+      alert('请允许弹出窗口以下载')
+    }
     app.value.download_count = response.data.download_count
   } catch (error: any) {
-    alert(error.response?.data?.detail || '下载失败')
+    if (w) w.close()
+    alert(errMsg(error))
+  } finally {
+    downloadingId.value = null
   }
 }
 
@@ -367,9 +391,9 @@ async function submitReview() {
   submittingReview.value = true
   try {
     if (app.value?.user_review) {
-      await storeApi.updateReview(appId, app.value.user_review.id, reviewForm.value)
+      await storeApi.updateReview(appId.value, app.value.user_review.id, reviewForm.value)
     } else {
-      await storeApi.createReview(appId, reviewForm.value)
+      await storeApi.createReview(appId.value, reviewForm.value)
     }
     showReviewDialog.value = false
     await loadApp()
@@ -384,7 +408,7 @@ async function submitReview() {
 async function loadFeedbacks() {
   feedbacksLoading.value = true
   try {
-    const res = await storeApi.feedbacks(appId)
+    const res = await storeApi.feedbacks(appId.value)
     feedbacks.value = res.data
   } catch (e: any) {
     console.error('加载反馈失败:', e)
@@ -399,7 +423,7 @@ async function submitFeedback() {
   submittingFeedback.value = true
   try {
     await storeApi.createFeedback({
-      app: appId,
+      app: appId.value,
       feedback_type: feedbackForm.value.feedback_type,
       title: feedbackForm.value.title,
       content: feedbackForm.value.content,
@@ -432,7 +456,7 @@ function canDeleteReview(review: StoreReview): boolean {
 async function deleteReview(review: StoreReview) {
   if (!confirm('确定要删除这条评论吗？')) return
   try {
-    await storeApi.deleteReview(appId, review.id)
+    await storeApi.deleteReview(appId.value, review.id)
     await loadReviews()
     await loadApp()
   } catch (e: any) {
@@ -475,5 +499,14 @@ function formatDate(date: string) {
   return new Date(date).toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-onMounted(() => { loadApp(); loadReviews(); loadFeedbacks() })
+function loadAll() {
+  app.value = null
+  loadApp()
+  loadReviews()
+  loadFeedbacks()
+}
+
+onMounted(loadAll)
+// 同一路由记录内切换 /store/:id（组件被复用）时重新加载
+watch(appId, loadAll)
 </script>

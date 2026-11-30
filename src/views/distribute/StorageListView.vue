@@ -38,6 +38,9 @@
                   {{ storage.is_active ? '启用' : '禁用' }}
                 </Badge>
                 <Badge variant="outline">{{ getLinkTypeName(storage.default_link_type) }}</Badge>
+                <Badge v-if="storage.storage_type !== 'direct'" :variant="storage.has_credentials ? 'secondary' : 'outline'">
+                  {{ storage.has_credentials ? '已配置凭据' : '未配置凭据' }}
+                </Badge>
               </div>
               <p class="text-sm text-muted-foreground mb-2">{{ getStorageTypeDesc(storage) }}</p>
               <div class="flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
@@ -53,8 +56,9 @@
               </div>
             </div>
             <div class="flex items-center gap-2 flex-shrink-0" @click.stop>
-              <Button variant="outline" size="sm" @click="testConnection(storage)">
-                <Signal class="mr-2 h-4 w-4" />测试
+              <Button variant="outline" size="sm" :disabled="testingId === storage.id" @click="testConnection(storage)">
+                <Loader2 v-if="testingId === storage.id" class="mr-2 h-4 w-4 animate-spin" />
+                <Signal v-else class="mr-2 h-4 w-4" />{{ testingId === storage.id ? '测试中...' : '测试' }}
               </Button>
               <Button variant="ghost" size="icon" class="h-8 w-8" @click="openEditDialog(storage)">
                 <Edit class="h-4 w-4" />
@@ -116,10 +120,12 @@
               <div class="space-y-2">
                 <Label>访问密钥</Label>
                 <Input v-model="form.s3_access_key" type="password" placeholder="AKIA..." />
+                <p v-if="editingStorage" class="text-xs text-muted-foreground">留空则保持不变</p>
               </div>
               <div class="space-y-2">
                 <Label>私有密钥</Label>
                 <Input v-model="form.s3_secret_key" type="password" placeholder="密钥" />
+                <p v-if="editingStorage" class="text-xs text-muted-foreground">留空则保持不变</p>
               </div>
             </div>
             <div class="space-y-2">
@@ -144,6 +150,7 @@
               <div class="space-y-2">
                 <Label>密码</Label>
                 <Input v-model="form.webdav_password" type="password" placeholder="密码" />
+                <p v-if="editingStorage" class="text-xs text-muted-foreground">留空则保持不变</p>
               </div>
             </div>
             <div class="space-y-2">
@@ -158,9 +165,9 @@
             <div class="space-y-2">
               <Label>默认链接类型</Label>
               <select v-model="form.default_link_type" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <option value="direct">直接链接（带签名，有过期时间）</option>
-                <option value="unsigned">直接链接（无签名，需存储桶公开）</option>
-                <option value="proxy">平台代理（通过平台转发）</option>
+                <option value="direct">私有桶直链（平台在每次下载时签名，不落库）</option>
+                <option value="unsigned">公开直链（无签名，需存储桶公开，永不过期）</option>
+                <option value="proxy">平台代理（每次下载时由平台签名，不落库）</option>
                 <option value="cdn">CDN 加速（自定义 CDN 域名）</option>
               </select>
             </div>
@@ -210,6 +217,7 @@ const loading = ref(true)
 const dialogOpen = ref(false)
 const editingStorage = ref<StorageBackend | null>(null)
 const submitting = ref(false)
+const testingId = ref<string | null>(null)
 
 const storageTypes: Array<{ value: 's3' | 'webdav' | 'direct'; label: string }> = [
   { value: 's3', label: 'S3' },
@@ -230,7 +238,7 @@ const form = ref({
   webdav_username: '',
   webdav_password: '',
   webdav_path_prefix: '',
-  default_link_type: 'direct' as 'direct' | 'proxy' | 'cdn',
+  default_link_type: 'direct' as StorageBackend['default_link_type'],
   cdn_domain: '',
   cdn_path_prefix: '',
   is_active: true,
@@ -314,7 +322,15 @@ async function submitForm() {
   submitting.value = true
   try {
     if (editingStorage.value) {
-      await storageApi.update(editingStorage.value.id, form.value)
+      // 编辑模式：空凭据字段不提交，避免把已保存的密钥覆盖为空串（后端 allow_blank 会直接写入）
+      const { s3_access_key, s3_secret_key, webdav_password, ...rest } = form.value
+      const payload = {
+        ...rest,
+        ...(s3_access_key ? { s3_access_key } : {}),
+        ...(s3_secret_key ? { s3_secret_key } : {}),
+        ...(webdav_password ? { webdav_password } : {}),
+      }
+      await storageApi.update(editingStorage.value.id, payload)
     } else {
       await storageApi.create(form.value)
     }
@@ -334,17 +350,28 @@ async function submitForm() {
 }
 
 async function testConnection(storage: StorageBackend) {
+  if (testingId.value) return
+  testingId.value = storage.id
   try {
     const res = await storageApi.test(storage.id)
     alert(res.data.message || '连接成功')
   } catch (e: any) {
-    alert('连接失败: ' + (e.response?.data?.message || e.message))
+    const d = e.response?.data
+    alert('连接失败: ' + (d?.message || d?.error || d?.detail || (typeof d === 'object' ? JSON.stringify(d) : e.message)))
+  } finally {
+    testingId.value = null
   }
 }
 
 async function deleteStorage(id: string) {
   if (!confirm('确定要删除这个存储配置吗？')) return
-  await storageApi.delete(id)
+  try {
+    await storageApi.delete(id)
+  } catch (e: any) {
+    const d = e.response?.data
+    alert('删除失败: ' + (d?.error || d?.detail || (typeof d === 'object' ? JSON.stringify(d) : e.message)))
+    return
+  }
   await loadStorages()
 }
 

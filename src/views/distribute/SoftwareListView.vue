@@ -77,9 +77,13 @@
                   <div class="flex flex-col gap-1">
                     <span class="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">访问令牌 (Token)</span>
                     <code class="text-xs font-mono bg-muted/50 px-2 py-1 rounded truncate max-w-[180px]">
-                      {{ software.token }}
+                      {{ visibleTokenIds[software.id] ? software.token : maskToken(software.token) }}
                     </code>
                   </div>
+                  <Button variant="ghost" size="icon" class="h-8 w-8" :title="visibleTokenIds[software.id] ? '隐藏' : '显示'" @click.stop="toggleTokenVisible(software.id)">
+                    <EyeOff v-if="!visibleTokenIds[software.id]" class="h-4 w-4 opacity-50 group-hover/token:opacity-100" />
+                    <Eye v-else class="h-4 w-4 opacity-50 group-hover/token:opacity-100" />
+                  </Button>
                   <Button variant="ghost" size="icon" class="h-8 w-8" @click.stop="copyToClipboard(software.token || '', software.id)">
                     <Check v-if="copiedToken === software.id" class="h-4 w-4 text-green-500" />
                     <Copy v-else class="h-4 w-4 opacity-50 group-hover/token:opacity-100" />
@@ -170,7 +174,7 @@ import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Textarea } from '@/components/ui/textarea'
 import { softwareApi, type Software } from '@/api/distribute'
-import { Plus, Box, MoreVertical, Edit, Trash2, GitBranch, Loader2, Package, RefreshCw, Copy, Check } from 'lucide-vue-next'
+import { Plus, Box, MoreVertical, Edit, Trash2, GitBranch, Loader2, Package, RefreshCw, Copy, Check, Eye, EyeOff } from 'lucide-vue-next'
 
 const router = useRouter()
 const softwares = ref<Software[]>([])
@@ -180,6 +184,14 @@ const editingSoftware = ref<Software | null>(null)
 const submitting = ref(false)
 const resettingToken = ref<string | null>(null)
 const copiedToken = ref<string | null>(null)
+// 令牌默认遮罩（仅显示末 4 位），记录已切换为明文的软件 id
+const visibleTokenIds = ref<Record<string, boolean>>({})
+function maskToken(token?: string) {
+  return '••••••' + (token || '').slice(-4)
+}
+function toggleTokenVisible(id: string) {
+  visibleTokenIds.value[id] = !visibleTokenIds.value[id]
+}
 // 标志位：DropdownMenu 关闭期间忽略 Dialog 的关闭事件
 let ignoreDialogClose = false
 
@@ -198,6 +210,9 @@ async function loadSoftwares() {
     const res = await softwareApi.list()
     softwares.value = res.data
     await nextTick()
+  } catch (error: any) {
+    console.error('加载软件列表失败:', error)
+    alert('加载软件列表失败: ' + errMsg(error, '未知错误'))
   } finally {
     loading.value = false
   }
@@ -276,6 +291,8 @@ async function submitForm() {
     closeDialog()
     resetForm()
     await loadSoftwares()
+  } catch (error: any) {
+    alert('保存失败: ' + errMsg(error, '未知错误'))
   } finally {
     submitting.value = false
   }
@@ -295,7 +312,7 @@ async function handleResetToken(id: string) {
   if (!confirm('确定要重置该软件的访问令牌吗？重置后，旧的令牌将立即失效，所有使用旧令牌的客户端将无法上报数据。')) return
   resettingToken.value = id
   try {
-    const res = await (softwareApi as any).resetToken(id)
+    const res = await softwareApi.resetToken(id)
     alert(`重置成功！新令牌为: ${res.data.token}\n请务必妥善保存。`)
     loadSoftwares()
   } catch (error) {
@@ -313,6 +330,17 @@ function copyToClipboard(text: string, id: string) {
       copiedToken.value = null
     }, 2000)
   })
+}
+
+// 统一提取后端错误文案：error → detail → 整个对象 JSON → e.message
+function errMsg(e: any, fallback: string) {
+  const d = e?.response?.data
+  if (d && typeof d === 'object') {
+    const msg = d.error || d.detail
+    if (typeof msg === 'string' && msg) return msg
+    return JSON.stringify(d)
+  }
+  return d || e?.message || fallback
 }
 
 function resetForm() {

@@ -49,19 +49,17 @@
 </template>
 
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { Button } from '@/components/ui/button'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 import { Code2, User, LogOut, LogIn, Shield } from 'lucide-vue-next'
 
-const router = useRouter()
 const { t } = useI18n()
 const authStore = useAuthStore()
 
+// logout() 内部已通过 location.href 跳转 SSO 退出页，这里不再做路由跳转
 async function handleLogout() {
   await authStore.logout()
-  router.push('/')
 }
 </script>

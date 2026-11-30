@@ -19,27 +19,27 @@ const router = useRouter()
 const { t } = useI18n()
 
 onMounted(async () => {
-  const code = route.query.code as string
-  const state = route.query.state as string
-  const error = route.query.error as string
+  // 与 GithubCallbackView 相同模式：结果通过 /profile?gitea=success|error&msg=.. 交给个人中心展示
+  const finish = (query: Record<string, string>) => router.replace({ path: '/profile', query })
+
+  const code = route.query.code as string | undefined
+  const state = route.query.state as string | undefined
+  const error = route.query.error as string | undefined
 
   if (error) {
-    alert('Gitea 授权失败: ' + error)
-    router.push('/profile')
+    await finish({ gitea: 'error', msg: t('auth.giteaFailed', { error }) })
     return
   }
 
   if (!code || !state) {
-    alert('授权参数缺失')
-    router.push('/profile')
+    await finish({ gitea: 'error', msg: t('auth.missingParameters') })
     return
   }
 
-  // 验证 state 防止 CSRF
+  // 验证 state 防止 CSRF（失败关闭：本地没有保存的 state 同样视为失败）
   const savedState = localStorage.getItem('gitea_oauth_state')
-  if (savedState && savedState !== state) {
-    alert('State 验证失败，请重试')
-    router.push('/profile')
+  if (!savedState || savedState !== state) {
+    await finish({ gitea: 'error', msg: t('auth.stateFailed') })
     return
   }
   // 清除已使用的 state
@@ -48,12 +48,10 @@ onMounted(async () => {
   try {
     // 调用后端完成绑定
     await giteaApi.callback(code, state)
-    alert(t('auth.giteaBound'))
-    router.push('/profile')
+    await finish({ gitea: 'success' })
   } catch (e: any) {
     const msg = e.response?.data?.error || e.message || t('auth.bindFailed')
-    alert(t('auth.giteaBindFailed', { error: msg }))
-    router.push('/profile')
+    await finish({ gitea: 'error', msg: String(msg) })
   }
 })
 </script>

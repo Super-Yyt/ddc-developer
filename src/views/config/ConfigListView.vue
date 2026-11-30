@@ -57,6 +57,12 @@
               <tr v-if="loading" class="bg-background">
                 <td colspan="6" class="px-6 py-12 text-center text-muted-foreground">加载中...</td>
               </tr>
+              <tr v-else-if="loadError" class="bg-background">
+                <td colspan="6" class="px-6 py-12 text-center text-destructive">
+                  {{ loadError }}
+                  <Button variant="outline" size="sm" class="ml-3" @click="loadData">重试</Button>
+                </td>
+              </tr>
               <tr v-else-if="items.length === 0" class="bg-background">
                 <td colspan="6" class="px-6 py-12 text-center text-muted-foreground">暂无配置项，请先选择软件或新增配置。</td>
               </tr>
@@ -115,10 +121,14 @@
             <Checkbox id="is_active" :checked="form.is_active" @update:checked="form.is_active = $event" />
             <Label for="is_active">立即启用</Label>
           </div>
+          <p v-if="saveError" class="text-xs text-destructive whitespace-pre-wrap break-all">{{ saveError }}</p>
         </div>
         <DialogFooter>
           <Button variant="outline" @click="showDialog = false">取消</Button>
-          <Button :disabled="!!jsonError" @click="handleSave">保存并推送</Button>
+          <Button :disabled="!!jsonError || submitting" @click="handleSave">
+            <Loader2 v-if="submitting" class="mr-2 h-4 w-4 animate-spin" />
+            保存并推送
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -129,7 +139,6 @@
 import { ref, onMounted, watch, computed } from 'vue'
 import { dyConfigApi, type ConfigItem } from '@/api/dyconfig'
 import { softwareApi } from '@/api/distribute'
-import { useAuthStore } from '@/stores/auth'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -138,13 +147,12 @@ import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { Plus, RefreshCcw, Settings2 } from 'lucide-vue-next'
+import { Plus, RefreshCcw, Loader2 } from 'lucide-vue-next'
 
 const loading = ref(false)
 const items = ref<ConfigItem[]>([])
 const softwares = ref<any[]>([])
 const filters = ref({ software: '' })
-const authStore = useAuthStore()
 
 const canEdit = computed(() => {
   if (!filters.value.software) return false
@@ -156,6 +164,9 @@ const canEdit = computed(() => {
 const showDialog = ref(false)
 const editingItem = ref<ConfigItem | null>(null)
 const jsonError = ref('')
+const saveError = ref('')
+const loadError = ref('')
+const submitting = ref(false)
 const form = ref({
   key: '',
   valueStr: '',
@@ -164,19 +175,27 @@ const form = ref({
 })
 
 async function loadSoftwares() {
-  const res = await softwareApi.list()
-  softwares.value = res.data
-  if (softwares.value.length > 0 && !filters.value.software) {
-    filters.value.software = softwares.value[0].id
+  try {
+    const res = await softwareApi.list()
+    softwares.value = res.data
+    if (softwares.value.length > 0 && !filters.value.software) {
+      filters.value.software = softwares.value[0].id
+    }
+  } catch (e: any) {
+    alert('加载软件列表失败: ' + errMsg(e, '未知错误'))
   }
 }
 
 async function loadData() {
   if (!filters.value.software) return
   loading.value = true
+  loadError.value = ''
   try {
     const res = await dyConfigApi.list({ software: filters.value.software })
     items.value = res.data
+  } catch (e: any) {
+    items.value = []
+    loadError.value = '加载配置失败: ' + errMsg(e, '未知错误')
   } finally {
     loading.value = false
   }
@@ -192,12 +211,14 @@ function formatDate(d: string) {
 
 function openCreate() {
   editingItem.value = null
+  saveError.value = ''
   form.value = { key: '', valueStr: '', description: '', is_active: true }
   showDialog.value = true
 }
 
 function openEdit(item: ConfigItem) {
   editingItem.value = item
+  saveError.value = ''
   form.value = {
     key: item.key,
     valueStr: JSON.stringify(item.value, null, 2),
@@ -208,8 +229,17 @@ function openEdit(item: ConfigItem) {
 }
 
 async function handleSave() {
+  // JSON 解析错误只写 jsonError（由 valueStr watcher 清空）；API 错误写 saveError，二者分离
+  let value: unknown
   try {
-    const value = JSON.parse(form.value.valueStr)
+    value = JSON.parse(form.value.valueStr)
+  } catch (e) {
+    jsonError.value = '无效的 JSON 格式'
+    return
+  }
+  saveError.value = ''
+  submitting.value = true
+  try {
     const payload = {
       software: filters.value.software,
       key: form.value.key,
@@ -225,15 +255,34 @@ async function handleSave() {
     }
     showDialog.value = false
     loadData()
-  } catch (e) {
-    jsonError.value = '无效的 JSON 格式'
+  } catch (e: any) {
+    saveError.value = '保存失败: ' + errMsg(e, '未知错误')
+  } finally {
+    submitting.value = false
   }
 }
 
 async function handleDelete(id: number) {
   if (!confirm('确定删除吗？')) return
-  await dyConfigApi.delete(id)
+  try {
+    await dyConfigApi.delete(id)
+  } catch (e: any) {
+    alert('删除失败: ' + errMsg(e, '未知错误'))
+    return
+  }
   loadData()
+}
+
+// 统一错误文案：error || detail || (对象则 JSON.stringify) || e.message
+function errMsg(e: any, fallback: string) {
+  const d = e.response?.data
+  if (typeof d === 'string' && d) return d
+  if (d && typeof d === 'object') {
+    const msg = d.error || d.detail
+    if (msg) return typeof msg === 'string' ? msg : JSON.stringify(msg)
+    return JSON.stringify(d)
+  }
+  return e.message || fallback
 }
 
 watch(() => form.value.valueStr, (val) => {

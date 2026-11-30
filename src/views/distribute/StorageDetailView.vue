@@ -17,7 +17,7 @@
           <p class="text-muted-foreground">{{ getStorageTypeDesc(storage) }}</p>
         </div>
       </div>
-      <div class="flex gap-2">
+      <div v-if="!loadError" class="flex gap-2">
         <Button variant="outline" @click="showEditDialog = true">
           <Edit class="mr-2 h-4 w-4" />编辑
         </Button>
@@ -27,8 +27,16 @@
       </div>
     </div>
 
+    <!-- 加载失败 -->
+    <Card v-if="loadError">
+      <CardContent class="py-12 text-center">
+        <p class="text-destructive mb-4 whitespace-pre-wrap break-all">{{ loadError }}</p>
+        <Button variant="outline" @click="router.push({ name: 'storages' })">返回存储列表</Button>
+      </CardContent>
+    </Card>
+
     <!-- 基本信息 -->
-    <Card>
+    <Card v-if="!loadError">
       <CardHeader>
         <CardTitle>存储配置</CardTitle>
       </CardHeader>
@@ -57,7 +65,7 @@
     </Card>
 
     <!-- 文件浏览器 -->
-    <Card>
+    <Card v-if="!loadError">
       <CardHeader class="flex flex-row items-center justify-between">
         <div>
           <CardTitle>文件管理</CardTitle>
@@ -144,9 +152,9 @@
           <div class="space-y-2">
             <Label>默认链接类型</Label>
             <select v-model="editForm.default_link_type" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-              <option value="direct">直接链接（带签名）</option>
-              <option value="unsigned">直接链接（无签名，需存储桶公开）</option>
-              <option value="proxy">平台代理</option>
+              <option value="direct">私有桶直链（每次下载时签名）</option>
+              <option value="unsigned">公开直链（无签名，需桶公开）</option>
+              <option value="proxy">平台代理（每次下载时签名）</option>
               <option value="cdn">CDN 加速</option>
             </select>
           </div>
@@ -166,7 +174,7 @@
     </Dialog>
 
     <!-- 上传对话框 -->
-    <Dialog :open="showUploadDialog" @update:open="(v) => { if (!v) showUploadDialog = false }">
+    <Dialog :open="showUploadDialog" @update:open="(v) => { if (!v) cancelUpload() }">
       <DialogContent class="sm:max-w-[500px]">
         <DialogHeader>
           <DialogTitle>上传文件</DialogTitle>
@@ -182,7 +190,7 @@
             />
             <div v-if="!selectedFile" @click="fileInput?.click()" class="cursor-pointer">
               <Upload class="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-              <p class="text-muted-foreground">点击选择文件或拖拽到此处</p>
+              <p class="text-muted-foreground">点击选择文件</p>
             </div>
             <div v-else class="text-left">
               <div class="flex items-center gap-2 mb-2">
@@ -190,7 +198,7 @@
                 <span class="font-medium">{{ selectedFile.name }}</span>
               </div>
               <p class="text-sm text-muted-foreground">{{ formatFileSize(selectedFile.size) }}</p>
-              <Button variant="ghost" size="sm" class="mt-2" @click="selectedFile = null">
+              <Button variant="ghost" size="sm" class="mt-2" @click="reselectFile">
                 重新选择
               </Button>
             </div>
@@ -223,7 +231,7 @@
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" @click="showUploadDialog = false">取消</Button>
+          <Button variant="outline" @click="cancelUpload">{{ uploading ? '取消上传' : '取消' }}</Button>
           <Button :disabled="!selectedFile || uploading" @click="uploadFile">
             <Loader2 v-if="uploading" class="mr-2 h-4 w-4 animate-spin" />
             上传
@@ -293,9 +301,9 @@
           <div class="space-y-2">
             <Label>链接类型</Label>
             <select v-model="linkTypeForVersion" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-              <option value="direct">直接链接（带签名，有过期时间）</option>
-              <option value="unsigned">直接链接（无签名，需存储桶公开）</option>
-              <option value="proxy">平台代理（通过平台转发）</option>
+              <option value="direct">私有桶直链（平台在每次下载时签名，不落库）</option>
+              <option value="unsigned">公开直链（无签名，需存储桶公开，永不过期）</option>
+              <option value="proxy">平台代理（每次下载时由平台签名，不落库）</option>
               <option value="cdn" v-if="storage?.cdn_domain">CDN 加速（{{ storage.cdn_domain }}）</option>
             </select>
           </div>
@@ -340,6 +348,7 @@ const router = useRouter()
 const storageId = route.params.id as string
 
 const storage = ref<StorageBackend | null>(null)
+const loadError = ref('')
 const files = ref<any[]>([])
 const currentPath = ref('')
 const loadingFiles = ref(false)
@@ -351,6 +360,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const selectedFile = ref<File | null>(null)
 const uploadFileName = ref('')
 const uploading = ref(false)
+let uploadSeq = 0
 const uploadProgress = ref(0)
 const uploadSpeed = ref('')
 const uploadLoaded = ref(0)
@@ -373,29 +383,39 @@ const generatingUrl = ref(false)
 
 const editForm = ref({
   name: '',
-  default_link_type: 'direct' as 'direct' | 'proxy' | 'cdn',
+  default_link_type: 'direct' as StorageBackend['default_link_type'],
   cdn_domain: '',
 })
 
 async function loadStorage() {
-  const res = await storageApi.get(storageId)
-  storage.value = res.data
-  editForm.value = {
-    name: res.data.name,
-    default_link_type: res.data.default_link_type,
-    cdn_domain: res.data.cdn_domain || '',
+  try {
+    const res = await storageApi.get(storageId)
+    storage.value = res.data
+    editForm.value = {
+      name: res.data.name,
+      default_link_type: res.data.default_link_type,
+      cdn_domain: res.data.cdn_domain || '',
+    }
+  } catch (e: any) {
+    loadError.value = '加载存储失败: ' + errMsg(e, '未知错误')
   }
 }
 
+let filesSeq = 0
 async function loadFiles() {
+  // 请求序号：只接受最后一次发起的响应，避免快速切换目录时旧响应覆盖新数据
+  const seq = ++filesSeq
   loadingFiles.value = true
   try {
     const res = await storageApi.files(storageId, currentPath.value)
+    if (seq !== filesSeq) return
     files.value = res.data.files
   } catch (e: any) {
-    alert('加载文件失败: ' + (e.response?.data?.error || e.message))
+    if (seq !== filesSeq) return
+    files.value = []
+    alert('加载文件失败: ' + errMsg(e, '未知错误'))
   } finally {
-    loadingFiles.value = false
+    if (seq === filesSeq) loadingFiles.value = false
   }
 }
 
@@ -416,11 +436,19 @@ function goUp() {
 }
 
 async function saveStorage() {
+  if (!storage.value) return
   submitting.value = true
   try {
-    await storageApi.update(storageId, editForm.value)
+    // PUT 需携带后端 required 的 storage_type；is_active 一并回传避免被默认值覆盖
+    await storageApi.update(storageId, {
+      ...editForm.value,
+      storage_type: storage.value.storage_type,
+      is_active: storage.value.is_active,
+    })
     showEditDialog.value = false
     await loadStorage()
+  } catch (e: any) {
+    alert('保存失败: ' + errMsg(e, '未知错误'))
   } finally {
     submitting.value = false
   }
@@ -433,6 +461,30 @@ function onFileSelected(e: Event) {
   }
 }
 
+function reselectFile() {
+  selectedFile.value = null
+  // 必须清空 input.value，否则再次选择同一文件不会触发 change 事件
+  if (fileInput.value) fileInput.value.value = ''
+}
+
+function resetUploadState() {
+  selectedFile.value = null
+  uploadFileName.value = ''
+  uploadProgress.value = 0
+  uploadSpeed.value = ''
+  uploadLoaded.value = 0
+  if (fileInput.value) fileInput.value.value = ''
+}
+
+function cancelUpload() {
+  // 使当前上传的进度/结果失效（storageApi.upload 未暴露 signal，请求本身无法中止），
+  // 完成后不再刷新列表或弹出提示；UI 立即恢复初始状态
+  uploadSeq++
+  uploading.value = false
+  showUploadDialog.value = false
+  resetUploadState()
+}
+
 function formatFileSize(bytes: number) {
   if (bytes === 0) return '0 B'
   const k = 1024
@@ -443,6 +495,8 @@ function formatFileSize(bytes: number) {
 
 async function uploadFile() {
   if (!selectedFile.value) return
+  // 上传序号：取消（cancelUpload）或新一轮上传会使旧请求的进度/结果失效
+  const seq = ++uploadSeq
   uploading.value = true
   uploadProgress.value = 0
   uploadSpeed.value = ''
@@ -458,6 +512,7 @@ async function uploadFile() {
       currentPath.value,
       uploadFileName.value,
       (progressEvent: any) => {
+        if (seq !== uploadSeq) return
         if (progressEvent.total) {
           const now = Date.now()
           const timeDiff = (now - lastTime) / 1000
@@ -475,15 +530,16 @@ async function uploadFile() {
         }
       }
     )
+    if (seq !== uploadSeq) return
     showUploadDialog.value = false
-    selectedFile.value = null
-    uploadFileName.value = ''
+    resetUploadState()
     await loadFiles()
   } catch (e: any) {
-    alert('上传失败: ' + (e.response?.data?.error || e.message))
+    if (seq === uploadSeq) alert('上传失败: ' + (e.response?.data?.error || e.message))
   } finally {
-    uploading.value = false
+    if (seq === uploadSeq) uploading.value = false
     setTimeout(() => {
+      if (seq !== uploadSeq) return
       uploadProgress.value = 0
       uploadSpeed.value = ''
       uploadLoaded.value = 0
@@ -578,6 +634,18 @@ async function generateLinkForVersion() {
 function copyGeneratedUrl() {
   navigator.clipboard.writeText(generatedUrl.value)
   alert('链接已复制')
+}
+
+// 统一错误文案：error || detail || (对象则 JSON.stringify) || e.message
+function errMsg(e: any, fallback: string) {
+  const d = e.response?.data
+  if (typeof d === 'string' && d) return d
+  if (d && typeof d === 'object') {
+    const msg = d.error || d.detail
+    if (msg) return typeof msg === 'string' ? msg : JSON.stringify(msg)
+    return JSON.stringify(d)
+  }
+  return e.message || fallback
 }
 
 function getStorageTypeClass(type?: string) {

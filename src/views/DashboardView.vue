@@ -36,6 +36,10 @@
         </CardHeader>
         <CardContent>
           <div v-if="appsLoading" class="flex justify-center py-8"><Loader2 class="h-6 w-6 animate-spin text-muted-foreground" /></div>
+          <div v-else-if="myAppsError" class="text-center py-8">
+            <p class="text-sm text-destructive">{{ t('common.loadFailed') }}</p>
+            <Button size="sm" variant="outline" class="mt-3" @click="loadMyApps">{{ t('common.refresh') }}</Button>
+          </div>
           <div v-else-if="myApps.length === 0" class="text-center py-8">
             <Package class="h-10 w-10 text-muted-foreground mx-auto mb-3 opacity-40" />
             <p class="text-sm text-muted-foreground">{{ t('dashboard.overview.noApps') }}</p>
@@ -72,7 +76,7 @@
             <div class="h-8 w-8 rounded-lg bg-blue-500/10 flex items-center justify-center"><Send class="h-4 w-4 text-blue-500" /></div>
             <div class="text-left"><div class="text-sm font-medium">{{ t('dashboard.overview.distribution') }}</div><div class="text-xs text-muted-foreground">{{ t('dashboard.overview.distributionDescription') }}</div></div>
           </Button>
-          <Button variant="outline" class="w-full justify-start h-auto py-3 gap-3" @click="$router.push('/dashboard/store/review')" v-if="authStore.user?.is_staff">
+          <Button variant="outline" class="w-full justify-start h-auto py-3 gap-3" @click="$router.push('/dashboard/store/manage')" v-if="authStore.user?.is_staff">
             <div class="h-8 w-8 rounded-lg bg-orange-500/10 flex items-center justify-center"><ShieldCheck class="h-4 w-4 text-orange-500" /></div>
             <div class="text-left"><div class="text-sm font-medium">{{ t('dashboard.overview.reviewApps') }}</div><div class="text-xs text-muted-foreground">{{ t('dashboard.overview.reviewAppsDescription') }}</div></div>
           </Button>
@@ -148,6 +152,7 @@ const greetingText = computed(() => t(`dashboard.overview.greetingTexts.${timePe
 const myApps = ref<StoreApp[]>([])
 const featuredApps = ref<StoreApp[]>([])
 const appsLoading = ref(true)
+const myAppsError = ref(false)
 const featuredLoading = ref(true)
 
 const dashStats = computed(() => [
@@ -173,12 +178,23 @@ function formatNumber(n: number) {
   return String(n)
 }
 
+async function loadMyApps() {
+  appsLoading.value = true
+  myAppsError.value = false
+  try {
+    const res = await storeApi.myApps()
+    myApps.value = res.data
+  } catch {
+    myAppsError.value = true
+  } finally {
+    appsLoading.value = false
+  }
+}
+
 onMounted(async () => {
   const promises: Promise<any>[] = []
   if (authStore.isAuthenticated) {
-    promises.push(
-      storeApi.myApps().then(res => { myApps.value = res.data; appsLoading.value = false }).catch((e) => { console.error('myApps error:', e); appsLoading.value = false })
-    )
+    promises.push(loadMyApps())
   }
   promises.push(
     storeApi.featured().then(res => { featuredApps.value = res.data; featuredLoading.value = false }).catch((e) => { console.error('featured error:', e); featuredLoading.value = false })

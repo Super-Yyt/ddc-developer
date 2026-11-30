@@ -57,7 +57,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -80,7 +80,7 @@ interface Feedback {
 }
 
 const route = useRoute()
-const appId = route.params.id as string
+const appId = computed(() => route.params.id as string)
 const app = ref<StoreApp | null>(null)
 const feedbacks = ref<Feedback[]>([])
 const feedbacksLoading = ref(true)
@@ -89,7 +89,7 @@ const appLoading = ref(true)
 async function loadApp() {
   appLoading.value = true
   try {
-    const res = await storeApi.appDetail(appId)
+    const res = await storeApi.appDetail(appId.value)
     app.value = res.data
   } catch (e: any) {
     console.error('加载应用信息失败:', e)
@@ -101,7 +101,7 @@ async function loadApp() {
 async function loadFeedbacks() {
   feedbacksLoading.value = true
   try {
-    const res = await storeApi.feedbacks(appId)
+    const res = await storeApi.feedbacks(appId.value)
     feedbacks.value = res.data
   } catch (e: any) {
     console.error('加载反馈失败:', e)
@@ -132,5 +132,13 @@ function formatDate(date: string) {
   return new Date(date).toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-onMounted(() => { loadApp(); loadFeedbacks() })
+function loadAll() {
+  app.value = null
+  loadApp()
+  loadFeedbacks()
+}
+
+onMounted(loadAll)
+// 同一路由记录内切换 /dashboard/store/feedback/:id（组件被复用）时重新加载
+watch(appId, loadAll)
 </script>

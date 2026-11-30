@@ -58,36 +58,49 @@ export interface OSGamesGame {
   created_at: string
 }
 
-export type OSGamesGamePayload = Partial<Omit<OSGamesGame, 'screenshots'>> & { screenshots?: Array<{ image_url: string }> }
+export type OSGamesGamePayload = Partial<Omit<OSGamesGame, 'screenshots'>> & {
+  screenshots?: Array<{ image_url: string; video_url?: string; sort_order?: number }>
+}
+
+// 游戏 Issue（反馈），对应后端 GameIssueSerializer
+export interface GameIssue {
+  id: number
+  title: string
+  content: string
+  issue_type: string
+  status: string
+  username: string
+  created_at: string
+}
 
 export const osgamesApi = {
   // 开发者 API
   list: () => api.get<OSGamesGame[]>('/osgames/games/'),
-  get: (id: string) => api.get<OSGamesGame>(`/osgames/games/${id}/`),
+  get: (id: string) => api.get<OSGamesGame>(`/osgames/games/${encodeURIComponent(id)}/`),
   create: (data: OSGamesGamePayload) => api.post<OSGamesGame>('/osgames/games/', data),
-  update: (id: string, data: OSGamesGamePayload) => api.put<OSGamesGame>(`/osgames/games/${id}/`, data),
-  delete: (id: string) => api.delete(`/osgames/games/${id}/`),
-  submit: (id: string) => api.post(`/osgames/games/${id}/submit/`),
-  giteaInfo: (id: string) => api.get(`/osgames/games/${id}/gitea-info/`),
+  update: (id: string, data: OSGamesGamePayload) => api.put<OSGamesGame>(`/osgames/games/${encodeURIComponent(id)}/`, data),
+  delete: (id: string) => api.delete(`/osgames/games/${encodeURIComponent(id)}/`),
+  submit: (id: string) => api.post(`/osgames/games/${encodeURIComponent(id)}/submit/`),
+  giteaInfo: (id: string) => api.get(`/osgames/games/${encodeURIComponent(id)}/gitea-info/`),
 
   // 分类
   categories: () => api.get<OSGamesCategory[]>('/osgames/categories/'),
   createCategory: (data: Partial<OSGamesCategory>) => api.post<OSGamesCategory>('/osgames/categories/', data),
-  updateCategory: (id: string, data: Partial<OSGamesCategory>) => api.put<OSGamesCategory>(`/osgames/categories/${id}/`, data),
-  deleteCategory: (id: string) => api.delete(`/osgames/categories/${id}/`),
+  updateCategory: (id: string, data: Partial<OSGamesCategory>) => api.put<OSGamesCategory>(`/osgames/categories/${encodeURIComponent(id)}/`, data),
+  deleteCategory: (id: string) => api.delete(`/osgames/categories/${encodeURIComponent(id)}/`),
 
   // 统计
   stats: () => api.get('/osgames/stats/'),
 
   // 管理员 API
   adminPending: (status?: string) => api.get<OSGamesGame[]>('/osgames/admin/pending/', { params: status ? { status } : {} }),
-  adminApprove: (id: string, data?: { note?: string }) => api.post(`/osgames/admin/approve/${id}/`, data),
-  adminReject: (id: string, data?: { reason?: string }) => api.post(`/osgames/admin/reject/${id}/`, data),
-  adminTakedown: (id: string, data?: { reason?: string }) => api.post(`/osgames/admin/takedown/${id}/`, data),
-  adminBadges: (id: string, data: { badges: string[] }) => api.post(`/osgames/admin/badges/${id}/`, data),
+  adminApprove: (id: string, data?: { note?: string }) => api.post(`/osgames/admin/approve/${encodeURIComponent(id)}/`, data),
+  adminReject: (id: string, data?: { reason?: string }) => api.post(`/osgames/admin/reject/${encodeURIComponent(id)}/`, data),
+  adminTakedown: (id: string, data?: { reason?: string }) => api.post(`/osgames/admin/takedown/${encodeURIComponent(id)}/`, data),
+  adminBadges: (id: string, data: { badges: string[] }) => api.post(`/osgames/admin/badges/${encodeURIComponent(id)}/`, data),
 
   // Issues（开发者管理自己游戏的反馈）
-  gameIssues: (gameId: string) => api.get(`/osgames/issues/?game=${gameId}`),
-  updateIssueStatus: (issueId: number, data: { status: string }) => api.patch(`/osgames/issues/${issueId}/`, data),
-  deleteIssue: (issueId: number) => api.delete(`/osgames/issues/${issueId}/`),
+  gameIssues: (gameId: string) => api.get<GameIssue[]>(`/osgames/issues/`, { params: { game: gameId } }),
+  updateIssueStatus: (issueId: number, data: { status: string }) => api.patch(`/osgames/issues/${encodeURIComponent(issueId)}/`, data),
+  deleteIssue: (issueId: number) => api.delete(`/osgames/issues/${encodeURIComponent(issueId)}/`),
 }

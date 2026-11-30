@@ -14,7 +14,7 @@
         <!-- 状态 -->
         <div>
           <h4 class="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">状态</h4>
-          <Select :model-value="feedback.status" @update:model-value="updateFeedbackStatus">
+          <Select v-if="canModerate" :model-value="feedback.status" @update:model-value="updateFeedbackStatus">
             <SelectTrigger>
               <SelectValue>
                 <Badge :variant="getStatusVariant(feedback.status)">{{ getStatusName(feedback.status) }}</Badge>
@@ -28,6 +28,7 @@
               <SelectItem value="closed"><Badge variant="destructive">已关闭</Badge></SelectItem>
             </SelectContent>
           </Select>
+          <Badge v-else :variant="getStatusVariant(feedback.status)">{{ getStatusName(feedback.status) }}</Badge>
         </div>
 
         <!-- 负责人 -->
@@ -49,14 +50,17 @@
 
         <!-- 操作按钮 -->
         <div class="space-y-2">
-          <Button v-if="feedback.status !== 'closed'" variant="outline" class="w-full" @click="changeStatus('closed')">
-            <XCircle class="mr-2 h-4 w-4" />关闭反馈
-          </Button>
-          <Button v-else variant="outline" class="w-full" @click="changeStatus('open')">
-            <RotateCcw class="mr-2 h-4 w-4" />重新打开
-          </Button>
-          <Button variant="destructive" class="w-full" @click="deleteFeedback">
-            <Trash2 class="mr-2 h-4 w-4" />删除反馈
+          <template v-if="canModerate">
+            <Button v-if="feedback.status !== 'closed'" variant="outline" class="w-full" :disabled="!!acting" @click="changeStatus('closed')">
+              <XCircle class="mr-2 h-4 w-4" />关闭反馈
+            </Button>
+            <Button v-else variant="outline" class="w-full" :disabled="!!acting" @click="changeStatus('open')">
+              <RotateCcw class="mr-2 h-4 w-4" />重新打开
+            </Button>
+          </template>
+          <Button v-if="canDelete" variant="destructive" class="w-full" :disabled="!!acting" @click="deleteFeedback">
+            <Loader2 v-if="acting === 'delete'" class="mr-2 h-4 w-4 animate-spin" />
+            <Trash2 v-else class="mr-2 h-4 w-4" />删除反馈
           </Button>
         </div>
       </div>
@@ -97,11 +101,11 @@
               <p v-if="feedback.replied_at" class="text-xs text-muted-foreground">
                 回复于 {{ formatDate(feedback.replied_at) }}
               </p>
-              <Button variant="outline" size="sm" @click="startEditReply">
+              <Button v-if="canModerate" variant="outline" size="sm" @click="startEditReply">
                 <Edit class="mr-2 h-3 w-3" />编辑回复
               </Button>
             </div>
-            <div v-else class="space-y-3">
+            <div v-else-if="canModerate" class="space-y-3">
               <Textarea v-model="replyForm.content" placeholder="输入回复内容..." class="min-h-[120px]" />
               <div class="flex gap-2">
                 <Button size="sm" :disabled="submittingReply" @click="submitReply">
@@ -112,6 +116,7 @@
                 <Button v-if="feedback.developer_reply" variant="outline" size="sm" @click="cancelEditReply">取消</Button>
               </div>
             </div>
+            <div v-else class="text-sm text-muted-foreground">开发者暂未回复</div>
           </div>
         </div>
       </div>
@@ -131,18 +136,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ChevronRight, Loader2, User, XCircle, RotateCcw, Trash2, Edit, Send } from 'lucide-vue-next'
-import { storeApi } from '@/api/store'
+import { storeApi, type StoreApp } from '@/api/store'
 
 interface Feedback {
   id: string
-  user: string
+  user: number
   user_name: string
   user_nickname: string
   feedback_type: string
@@ -157,28 +163,50 @@ interface Feedback {
 
 const route = useRoute()
 const router = useRouter()
-const appId = route.params.id as string
-const feedbackId = route.params.issueId as string
+const authStore = useAuthStore()
+const appId = computed(() => route.params.id as string)
+const feedbackId = computed(() => route.params.issueId as string)
 const appName = ref('')
+const app = ref<StoreApp | null>(null)
 const feedback = ref<Feedback | null>(null)
 const loading = ref(true)
 const editingReply = ref(false)
 const submittingReply = ref(false)
+const acting = ref<string | null>(null)
 const replyForm = ref({ content: '' })
+
+// 权限：后端 feedback_detail 中状态/回复仅应用开发者可改；删除允许反馈本人、开发者、管理员
+const isDeveloper = computed(() => !!app.value && !!authStore.user && app.value.developer === authStore.user.id)
+const isOwner = computed(() => !!feedback.value && !!authStore.user && feedback.value.user === authStore.user.id)
+const canModerate = computed(() => isDeveloper.value)
+const canDelete = computed(() => isDeveloper.value || isOwner.value || !!authStore.user?.is_staff)
+
+// 统一错误文案：error → detail → 整个对象 JSON → e.message
+function errMsg(e: any): string {
+  const d = e?.response?.data
+  if (typeof d === 'string') return d
+  const picked = d?.error || d?.detail
+  if (picked) return typeof picked === 'string' ? picked : JSON.stringify(picked)
+  if (d && typeof d === 'object') return JSON.stringify(d)
+  return e?.message || '请求失败'
+}
 
 async function loadFeedback() {
   loading.value = true
   try {
     // 直接获取单条反馈
-    const res = await storeApi.getFeedback(feedbackId)
+    const res = await storeApi.getFeedback(feedbackId.value)
     feedback.value = res.data
     replyForm.value.content = res.data.developer_reply || ''
     editingReply.value = !res.data.developer_reply
-    // 加载应用名称
+    // 加载应用信息（名称 + 开发者，用于权限判断）
     try {
-      const appRes = await storeApi.appDetail(appId)
+      const appRes = await storeApi.appDetail(appId.value)
+      app.value = appRes.data
       appName.value = appRes.data.name
-    } catch { /* ignore */ }
+    } catch (e) {
+      console.error('加载应用信息失败:', e)
+    }
   } catch (e: any) {
     console.error('加载反馈失败:', e)
   } finally {
@@ -204,32 +232,45 @@ function getStatusVariant(status: string): 'default' | 'secondary' | 'destructiv
 }
 
 async function updateFeedbackStatus(newStatus: string) {
-  if (!feedback.value) return
+  if (!feedback.value || acting.value) return
+  acting.value = 'status'
   try {
     await storeApi.updateFeedback(feedback.value.id, { status: newStatus })
     feedback.value.status = newStatus
   } catch (e: any) {
     console.error('更新状态失败:', e)
+    alert('更新状态失败: ' + errMsg(e))
+  } finally {
+    acting.value = null
   }
 }
 
 async function changeStatus(status: string) {
-  if (!feedback.value) return
+  if (!feedback.value || acting.value) return
+  acting.value = 'status'
   try {
     await storeApi.updateFeedback(feedback.value.id, { status })
     feedback.value.status = status
   } catch (e: any) {
     console.error('操作失败:', e)
+    alert('操作失败: ' + errMsg(e))
+  } finally {
+    acting.value = null
   }
 }
 
 async function deleteFeedback() {
   if (!confirm('确定要删除这条反馈吗？此操作不可恢复。')) return
+  if (acting.value) return
+  acting.value = 'delete'
   try {
-    await storeApi.deleteFeedback(feedbackId)
-    router.push(`/dashboard/store/feedback/${appId}`)
+    await storeApi.deleteFeedback(feedbackId.value)
+    router.push(`/dashboard/store/feedback/${appId.value}`)
   } catch (e: any) {
     console.error('删除失败:', e)
+    alert('删除失败: ' + errMsg(e))
+  } finally {
+    acting.value = null
   }
 }
 
@@ -253,6 +294,7 @@ async function submitReply() {
     editingReply.value = false
   } catch (e: any) {
     console.error('提交回复失败:', e)
+    alert('提交回复失败: ' + errMsg(e))
   } finally {
     submittingReply.value = false
   }
@@ -263,4 +305,6 @@ function formatDate(date: string) {
 }
 
 onMounted(loadFeedback)
+// 同一路由记录内切换 id/issueId 时（组件复用）重新加载
+watch([appId, feedbackId], () => loadFeedback())
 </script>

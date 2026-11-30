@@ -15,7 +15,12 @@
         <div v-if="codeSent" class="space-y-2"><Label>邮件验证码</Label><Input v-model="verificationCode" inputmode="numeric" maxlength="6" placeholder="6 位验证码" /></div>
         <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
         <Button v-if="!codeSent" class="w-full" :disabled="loading || !email" @click="requestCode"><Loader2 v-if="loading" class="mr-2 h-4 w-4 animate-spin" />发送验证码</Button>
-        <Button v-else class="w-full" :disabled="loading || verificationCode.length !== 6" @click="verifyCode"><Loader2 v-if="loading" class="mr-2 h-4 w-4 animate-spin" />进入内测商店</Button>
+        <template v-else>
+          <Button class="w-full" :disabled="loading || verificationCode.length !== 6" @click="verifyCode"><Loader2 v-if="loading" class="mr-2 h-4 w-4 animate-spin" />进入内测商店</Button>
+          <Button variant="outline" class="w-full" :disabled="loading || resendCountdown > 0" @click="requestCode">
+            {{ resendCountdown > 0 ? `重新发送（${resendCountdown}s）` : '重新发送验证码' }}
+          </Button>
+        </template>
       </CardContent>
     </Card>
 
@@ -41,11 +46,14 @@
               <p class="mt-2 whitespace-pre-wrap text-sm">{{ channel.latest_version.release_notes }}</p>
             </div>
             <div v-if="channel.latest_version.assets.length" class="space-y-2">
-              <Button v-for="asset in channel.latest_version.assets" :key="asset.id" variant="outline" class="w-full justify-between" @click="download(channel.latest_version!.id, asset.id)">
-                <span>{{ asset.os }} {{ asset.arch }}</span><span>{{ formatSize(asset.file_size) }}</span>
+              <Button v-for="asset in channel.latest_version.assets" :key="asset.id" variant="outline" class="w-full justify-between" :disabled="downloadingId !== null" @click="download(channel.latest_version!.id, asset.id)">
+                <span><Loader2 v-if="downloadingId === downloadKey(channel.latest_version!.id, asset.id)" class="mr-2 h-4 w-4 animate-spin" />{{ asset.os }} {{ asset.arch }}</span><span>{{ formatSize(asset.file_size) }}</span>
               </Button>
             </div>
-            <Button v-else class="w-full" @click="download(channel.latest_version.id)"><Download class="mr-2 h-4 w-4" />下载内测版本</Button>
+            <Button v-else class="w-full" :disabled="downloadingId !== null" @click="download(channel.latest_version.id)">
+              <Loader2 v-if="downloadingId === downloadKey(channel.latest_version.id)" class="mr-2 h-4 w-4 animate-spin" />
+              <Download v-else class="mr-2 h-4 w-4" />下载内测版本
+            </Button>
           </CardContent>
         </Card>
       </div>
@@ -54,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
@@ -74,6 +82,25 @@ const loading = ref(false)
 const error = ref('')
 const authorized = ref(Boolean(sessionStorage.getItem('beta_store_token')))
 const channels = ref<BetaStoreChannel[]>([])
+const resendCountdown = ref(0)
+const downloadingId = ref<string | null>(null)
+let resendTimer: ReturnType<typeof setInterval> | null = null
+
+function startResendCountdown() {
+  resendCountdown.value = 60
+  if (resendTimer) clearInterval(resendTimer)
+  resendTimer = setInterval(() => {
+    resendCountdown.value--
+    if (resendCountdown.value <= 0 && resendTimer) {
+      clearInterval(resendTimer)
+      resendTimer = null
+    }
+  }, 1000)
+}
+
+function downloadKey(versionId: string, asset?: string) {
+  return asset ? `${versionId}:${asset}` : versionId
+}
 
 function saveToken(token: string) {
   sessionStorage.setItem('beta_store_token', token)
@@ -81,9 +108,14 @@ function saveToken(token: string) {
 }
 
 async function requestCode() {
+  const trimmedEmail = email.value.trim()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    error.value = '请输入有效的邮箱地址'
+    return
+  }
   loading.value = true
   error.value = ''
-  try { await betaStoreApi.requestCode(email.value); codeSent.value = true }
+  try { await betaStoreApi.requestCode(trimmedEmail); codeSent.value = true; startResendCountdown() }
   catch (requestError: any) { error.value = requestError.response?.data?.detail || '验证码发送失败' }
   finally { loading.value = false }
 }
@@ -91,7 +123,7 @@ async function requestCode() {
 async function verifyCode() {
   loading.value = true
   error.value = ''
-  try { const response = await betaStoreApi.verifyCode(email.value, verificationCode.value); saveToken(response.data.token); await loadStore() }
+  try { const response = await betaStoreApi.verifyCode(email.value.trim(), verificationCode.value.trim()); saveToken(response.data.token); await loadStore() }
   catch (requestError: any) { error.value = requestError.response?.data?.detail || '验证码验证失败' }
   finally { loading.value = false }
 }
@@ -100,7 +132,11 @@ async function accessByInvite(code: string) {
   loading.value = true
   error.value = ''
   try { const response = await betaStoreApi.accessByInvite(code); saveToken(response.data.token); await router.replace('/beta-store'); await loadStore() }
-  catch (requestError: any) { error.value = requestError.response?.data?.detail || t('beta.invalidInvite') }
+  catch (requestError: any) {
+    // 兑换失败：清除残留的旧 token 并切回未授权态，否则错误只会被渲染在隐藏的卡片里
+    logout(false)
+    error.value = requestError.response?.data?.detail || t('beta.invalidInvite')
+  }
   finally { loading.value = false }
 }
 
@@ -120,8 +156,12 @@ async function loadStore() {
 }
 
 async function download(versionId: string, asset?: string) {
+  if (downloadingId.value) return
+  const key = downloadKey(versionId, asset)
+  downloadingId.value = key
   try { const response = await betaStoreApi.download(versionId, asset); window.location.href = response.data.url }
   catch (requestError: any) { alert(requestError.response?.data?.detail || '下载失败') }
+  finally { downloadingId.value = null }
 }
 
 function logout(clearError = true) {
@@ -138,5 +178,12 @@ onMounted(async () => {
   const inviteCode = String(route.query.code || '')
   if (inviteCode) await accessByInvite(inviteCode)
   else if (authorized.value) await loadStore()
+})
+
+onUnmounted(() => {
+  if (resendTimer) {
+    clearInterval(resendTimer)
+    resendTimer = null
+  }
 })
 </script>

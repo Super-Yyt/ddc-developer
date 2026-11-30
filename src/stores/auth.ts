@@ -67,7 +67,8 @@ export const useAuthStore = defineStore('auth', () => {
     
     try {
       const response = await fetch(
-        `${backendUrl}/accounts/oidc/logout/?next=${encodeURIComponent(currentOrigin + '/')}`
+        `${backendUrl}/accounts/oidc/logout/?next=${encodeURIComponent(currentOrigin + '/')}`,
+        { signal: AbortSignal.timeout(8000) }
       )
       const data = await response.json()
       
@@ -91,7 +92,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function init() {
-    if (accessToken.value) await fetchUser()
+    // 守卫每次导航都会调用 init：只在有 token 且尚未加载用户时请求，避免每次路由切换重复 GET /user/me/
+    if (accessToken.value && !user.value) await fetchUser()
   }
 
   return { user, accessToken, refreshToken, isLoading, error, isAuthenticated, setTokens, clearTokens, fetchUser, updateUser, loginWithSSO, logout, init }

@@ -83,6 +83,7 @@
             </Button>
           </div>
         </div>
+        <p v-if="softwaresError" class="mt-3 text-xs text-destructive">软件列表加载失败：{{ softwaresError }}</p>
       </CardContent>
     </Card>
 
@@ -92,12 +93,12 @@
         <TabsTrigger value="issues">问题追踪</TabsTrigger>
         <TabsTrigger value="data">原始数据</TabsTrigger>
         <TabsTrigger value="stats">统计分析</TabsTrigger>
-        <router-link to="/dashboard/telemetry/widgets">
-          <Button variant="outline" size="sm" class="ml-2 gap-1.5">
+        <Button variant="outline" size="sm" as-child class="ml-2 gap-1.5">
+          <router-link :to="{ name: 'telemetry-widgets', query: { software: filters.software && filters.software !== 'all' ? filters.software : undefined } }">
             <Puzzle class="w-4 h-4" />
             自定义卡片
-          </Button>
-        </router-link>
+          </router-link>
+        </Button>
       </TabsList>
 
       <!-- 实时监控面板 -->
@@ -162,6 +163,10 @@
           <p class="text-muted-foreground">请先选择一个软件以查看异常聚类。</p>
         </div>
         <div v-else class="grid gap-4">
+          <div v-if="issuesError" class="flex items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            <span>加载异常聚类失败：{{ issuesError }}</span>
+            <Button size="sm" variant="outline" @click="loadIssues">重试</Button>
+          </div>
           <Card v-for="issue in issues" :key="issue.id" class="hover:border-primary/50 transition-colors cursor-pointer" @click="viewIssueDetail(issue)">
             <CardContent class="p-4">
               <div class="flex items-start justify-between gap-4">
@@ -197,7 +202,7 @@
               </div>
             </CardContent>
           </Card>
-          <div v-if="issues.length === 0 && !loading" class="text-center py-12 text-muted-foreground">
+          <div v-if="issues.length === 0 && !loading && !issuesError" class="text-center py-12 text-muted-foreground">
             未发现异常聚类
           </div>
         </div>
@@ -207,6 +212,10 @@
       <TabsContent value="data" class="space-y-4">
         <Card>
           <CardContent class="p-0">
+            <div v-if="dataError" class="flex items-center justify-between gap-3 px-4 py-3 text-sm text-destructive bg-destructive/10 border-b">
+              <span>加载遥测数据失败：{{ dataError }}</span>
+              <Button size="sm" variant="outline" @click="loadData">重试</Button>
+            </div>
             <div class="relative overflow-x-auto">
               <table class="w-full text-sm text-left">
                 <thead class="text-xs uppercase bg-muted/50 border-b">
@@ -228,7 +237,7 @@
                       正在加载遥测数据...
                     </td>
                   </tr>
-                  <tr v-else-if="telemetryData.length === 0" class="bg-background">
+                  <tr v-else-if="telemetryData.length === 0 && !dataError" class="bg-background">
                     <td colspan="7" class="px-6 py-12 text-center text-muted-foreground">
                       暂无遥测数据
                     </td>
@@ -278,6 +287,10 @@
         <div v-else class="space-y-6">
           <div v-if="statsLoading" class="flex justify-center py-12">
             <RefreshCcw class="h-8 w-8 animate-spin text-primary" />
+          </div>
+          <div v-else-if="statsError" class="flex flex-col items-center justify-center gap-3 py-12 text-sm text-destructive">
+            <span>加载统计数据失败：{{ statsError }}</span>
+            <Button size="sm" variant="outline" @click="loadStats">重试</Button>
           </div>
           <div v-else-if="stats" class="space-y-6">
             <div class="grid gap-6 md:grid-cols-2">
@@ -423,7 +436,7 @@
         </div>
         <DialogFooter>
           <Button variant="outline" @click="showDefinitionDialog = false">取消</Button>
-          <Button @click="handleSaveDefinition">保存配置</Button>
+          <Button @click="handleSaveDefinition" :disabled="savingDefinition">{{ savingDefinition ? '保存中...' : '保存配置' }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -512,6 +525,7 @@
             </h4>
             <div class="border rounded-lg divide-y">
               <div v-if="loadingIssueLogs" class="p-8 text-center text-muted-foreground">加载日志中...</div>
+              <div v-else-if="issueLogsError" class="p-8 text-center text-sm text-destructive">加载日志失败：{{ issueLogsError }}</div>
               <div v-for="log in issueLogs" :key="log.id" class="p-3 text-xs hover:bg-muted/50 transition-colors">
                 <div class="flex justify-between mb-1">
                   <span class="font-mono text-primary">{{ log.device_id }}</span>
@@ -529,7 +543,6 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
-import { useRouter } from 'vue-router'
 import { telemetryApi, unwrapList, type TelemetryData } from '@/api/telemetry'
 import { softwareApi } from '@/api/distribute'
 import { Button } from '@/components/ui/button'
@@ -542,15 +555,24 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { useAuthStore } from '@/stores/auth'
 import { 
-  RefreshCcw, Activity, Trash2, AlertCircle, FileText, 
+  RefreshCcw, Activity, Trash2, AlertCircle, 
   BarChart3, LineChart, History, Terminal, Plus, User
 } from 'lucide-vue-next'
 
-const authStore = useAuthStore()
 const loading = ref(false)
 const statsLoading = ref(false)
+// 各数据区的错误状态（请求失败时提示用户，而不是显示成"暂无数据"）
+const dataError = ref<string | null>(null)
+const statsError = ref<string | null>(null)
+const issuesError = ref<string | null>(null)
+const softwaresError = ref<string | null>(null)
+const issueLogsError = ref<string | null>(null)
+// 请求序号：快速切换筛选/问题时丢弃过期响应，避免旧响应覆盖新响应
+let dataSeq = 0
+let statsSeq = 0
+let issuesSeq = 0
+let issueLogsSeq = 0
 const telemetryData = ref<TelemetryData[]>([])
 // 分页状态：后端已开启分页，避免一次性拉取海量数据导致前端卡死
 const currentPage = ref(1)
@@ -595,7 +617,6 @@ const filters = ref({
 // 计算属性
 const realtimeList = computed(() => Array.isArray(telemetryData.value) ? telemetryData.value.slice(0, 10) : [])
 const allSelected = computed(() => Array.isArray(telemetryData.value) && telemetryData.value.length > 0 && selectedIds.value.length === telemetryData.value.length)
-const totalCount = computed(() => Array.isArray(telemetryData.value) ? telemetryData.value.length : 0)
 const errorLogsCount = computed(() => {
   if (!Array.isArray(telemetryData.value)) return 0
   return telemetryData.value.filter(i => {
@@ -619,7 +640,11 @@ const canEdit = computed(() => {
 })
 
 // --- WebSocket 处理 ---
+// 重连定时器与停止标志：组件卸载后必须停止重连，否则会留下永不关闭的后台连接
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+let wsStopped = false
 function connectWS() {
+  wsStopped = false
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   const host = window.location.host
   const token = localStorage.getItem('access_token')
@@ -630,12 +655,10 @@ function connectWS() {
     : host
     
   const wsUrl = `${protocol}//${wsBase}/ws/telemetry/?token=${token}`
-  
-  console.log('[*] 正在连接遥测 WebSocket (含认证):', wsUrl.split('?')[0])
-  ws.value = new WebSocket(wsUrl)
+  const socket = new WebSocket(wsUrl)
+  ws.value = socket
 
   ws.value.onopen = () => { 
-    console.log('[+] 遥测 WebSocket 连接成功')
     connected.value = true 
   }
   
@@ -647,8 +670,11 @@ function connectWS() {
         const item = data.data
         const matchSoftware = filters.value.software === 'all' || String(item.software) === String(filters.value.software)
         const matchType = filters.value.data_type === 'all' || item.data_type === filters.value.data_type
+        const matchVersion = filters.value.version === 'all' || String(item.version) === String(filters.value.version)
+        const matchEnvironment = filters.value.environment === 'all' || String(item.environment) === String(filters.value.environment)
         
-        if (matchSoftware && matchType) {
+        // 仅在第 1 页时插入，避免把新数据混进其他页码的分页结果
+        if (matchSoftware && matchType && matchVersion && matchEnvironment && currentPage.value === 1) {
           telemetryData.value.unshift(item)
           totalItems.value += 1
           // 限制列表长度，防止内存占用过高
@@ -662,11 +688,12 @@ function connectWS() {
     }
   }
   
-  ws.value.onclose = (e) => {
-    console.log('[-] 遥测 WebSocket 连接关闭:', e.code, e.reason)
+  ws.value.onclose = () => {
     connected.value = false
+    // 组件已卸载，或该连接已被更新的连接替换：不再重连
+    if (wsStopped || ws.value !== socket) return
     // 5秒后尝试重连
-    setTimeout(connectWS, 5000)
+    reconnectTimer = setTimeout(connectWS, 5000)
   }
   
   ws.value.onerror = (err) => {
@@ -675,13 +702,31 @@ function connectWS() {
 }
 
 // --- 数据加载 ---
+// 统一提取后端错误文案：error / detail / 整个响应对象 / Error.message
+function getErrMsg(e: unknown): string {
+  const resp = (e as any)?.response?.data
+  if (resp && typeof resp === 'object') {
+    if (resp.error) return typeof resp.error === 'string' ? resp.error : JSON.stringify(resp.error)
+    if (resp.detail) return typeof resp.detail === 'string' ? resp.detail : JSON.stringify(resp.detail)
+    try { return JSON.stringify(resp) } catch { /* 忽略序列化失败 */ }
+  }
+  return e instanceof Error ? e.message : String(e)
+}
+
 async function loadSoftwares() {
-  const res = await softwareApi.list()
-  softwares.value = res.data
+  try {
+    const res = await softwareApi.list()
+    softwares.value = res.data
+    softwaresError.value = null
+  } catch (e) {
+    softwaresError.value = getErrMsg(e)
+  }
 }
 
 async function loadData() {
+  const seq = ++dataSeq
   loading.value = true
+  dataError.value = null
   try {
     const params: any = {
       page: currentPage.value,
@@ -693,6 +738,8 @@ async function loadData() {
     if (filters.value.environment !== 'all') params.environment = filters.value.environment
 
     const res = await telemetryApi.list(params)
+    // 过期响应（用户已切换筛选/页码）：丢弃
+    if (seq !== dataSeq) return
     const payload = res.data as any
     // 兼容分页对象 {count,next,previous,results} 与数组两种格式
     telemetryData.value = Array.isArray(payload) ? payload : (payload.results ?? [])
@@ -702,8 +749,10 @@ async function loadData() {
     if (filters.value.software !== 'all' && (availableVersions.value.length === 0 || availableEnvironments.value.length === 0)) {
       updateFilterOptions()
     }
+  } catch (e) {
+    if (seq === dataSeq) dataError.value = getErrMsg(e)
   } finally {
-    loading.value = false
+    if (seq === dataSeq) loading.value = false
   }
 }
 
@@ -736,7 +785,9 @@ async function updateFilterOptions() {
 
 async function loadStats() {
   if (filters.value.software === 'all') return
+  const seq = ++statsSeq
   statsLoading.value = true
+  statsError.value = null
   try {
     const statParams: any = {}
     if (filters.value.version !== 'all') statParams.version = filters.value.version
@@ -744,34 +795,50 @@ async function loadStats() {
     if (filters.value.data_type !== 'all') statParams.data_type = filters.value.data_type
 
     const res = await telemetryApi.stats(filters.value.software, statParams)
+    if (seq !== statsSeq) return
     stats.value = res.data
     // 同时加载定义列表
     const defRes = await telemetryApi.definitions.list({ software: filters.value.software })
+    if (seq !== statsSeq) return
     definitions.value = unwrapList(defRes.data as any)
+  } catch (e) {
+    if (seq === statsSeq) statsError.value = getErrMsg(e)
   } finally {
-    statsLoading.value = false
+    if (seq === statsSeq) statsLoading.value = false
   }
 }
 
 async function loadIssues() {
   if (filters.value.software === 'all') return
+  const seq = ++issuesSeq
   loading.value = true
+  issuesError.value = null
   try {
     const res = await telemetryApi.issues.list({ software: filters.value.software })
+    if (seq !== issuesSeq) return
     issues.value = unwrapList(res.data as any)
+  } catch (e) {
+    if (seq === issuesSeq) issuesError.value = getErrMsg(e)
   } finally {
-    loading.value = false
+    if (seq === issuesSeq) loading.value = false
   }
 }
 
 async function viewIssueDetail(issue: any) {
   selectedIssue.value = issue
+  // 清空上一次问题的日志，避免加载期间显示串台的旧日志
+  issueLogs.value = []
+  issueLogsError.value = null
+  const seq = ++issueLogsSeq
   loadingIssueLogs.value = true
   try {
     const res = await telemetryApi.issues.logs(issue.id)
+    if (seq !== issueLogsSeq) return
     issueLogs.value = res.data
+  } catch (e) {
+    if (seq === issueLogsSeq) issueLogsError.value = getErrMsg(e)
   } finally {
-    loadingIssueLogs.value = false
+    if (seq === issueLogsSeq) loadingIssueLogs.value = false
   }
 }
 
@@ -784,14 +851,30 @@ async function updateIssueStatus(issue: any, status: string) {
   }
 }
 
+// 保存指标定义进行中：禁用保存按钮，防止重复提交
+const savingDefinition = ref(false)
+
 async function handleSaveDefinition() {
   if (filters.value.software === 'all') return
+  if (savingDefinition.value) return
+  if (!definitionForm.value.label.trim()) {
+    alert('请填写指标名称')
+    return
+  }
+  if (!definitionForm.value.field_path.trim()) {
+    alert('请填写 JSON 字段路径')
+    return
+  }
+  savingDefinition.value = true
   try {
     const payload = {
       ...definitionForm.value,
+      label: definitionForm.value.label.trim(),
+      field_path: definitionForm.value.field_path.trim(),
       software: filters.value.software
     }
     if (editingDefinition.value) {
+      // 当前 UI 未提供编辑入口（editingDefinition 仅在 openCreateDefinition 置 null），分支保留以备后续接入编辑功能
       await telemetryApi.definitions.update(editingDefinition.value.id, payload)
     } else {
       await telemetryApi.definitions.create(payload)
@@ -799,14 +882,20 @@ async function handleSaveDefinition() {
     showDefinitionDialog.value = false
     loadStats()
   } catch (error) {
-    alert('保存失败')
+    alert('保存失败：' + getErrMsg(error))
+  } finally {
+    savingDefinition.value = false
   }
 }
 
 async function handleDeleteDefinition(id: number) {
   if (!confirm('确定删除此指标定义吗？')) return
-  await telemetryApi.definitions.delete(id)
-  loadStats()
+  try {
+    await telemetryApi.definitions.delete(id)
+    loadStats()
+  } catch (error) {
+    alert('删除失败：' + getErrMsg(error))
+  }
 }
 
 function openCreateDefinition() {
@@ -895,6 +984,11 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  wsStopped = true
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
   ws.value?.close()
 })
 </script>

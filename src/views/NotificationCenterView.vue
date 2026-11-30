@@ -3,13 +3,18 @@
     <div class="flex items-center justify-between">
       <h2 class="text-3xl font-bold tracking-tight">通知中心</h2>
       <div class="flex gap-2">
-        <Button v-if="hasUnreadSystem" variant="outline" size="sm" @click="markAllAsRead">
-          全部标记已读
+        <Button v-if="hasUnreadSystem" variant="outline" size="sm" :disabled="markingAll" @click="markAllAsRead">
+          <Loader2 v-if="markingAll" class="mr-2 h-4 w-4 animate-spin" />全部标记已读
         </Button>
         <Button variant="outline" size="sm" @click="notificationStore.fetchNotifications">
           <RefreshCw class="mr-2 h-4 w-4" />刷新
         </Button>
       </div>
+    </div>
+
+    <div v-if="notificationStore.error" class="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      <AlertCircle class="h-4 w-4 shrink-0" />
+      <span>{{ notificationStore.error }}</span>
     </div>
 
     <div v-if="notificationStore.loading" class="flex justify-center py-10">
@@ -65,26 +70,32 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, computed } from 'vue'
+import { onMounted, computed, ref } from 'vue'
 import { useNotificationStore } from '@/stores/notification'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { 
   BellOff, Loader2, RefreshCw, Check, X, 
-  CheckCircle2, XCircle, Eye 
+  CheckCircle2, XCircle, Eye, AlertCircle
 } from 'lucide-vue-next'
 
 const notificationStore = useNotificationStore()
+const markingAll = ref(false)
 
 const hasUnreadSystem = computed(() => 
   notificationStore.notifications.some(n => !n.is_read)
 )
 
 async function markAllAsRead() {
-  const unreadList = notificationStore.notifications.filter(n => !n.is_read)
-  for (const n of unreadList) {
-    await notificationStore.markRead(n.id)
+  if (markingAll.value) return
+  markingAll.value = true
+  try {
+    const unreadList = notificationStore.notifications.filter(n => !n.is_read)
+    // 并行标记，单条失败不影响其余（失败信息由 store.error 展示）
+    await Promise.allSettled(unreadList.map(n => notificationStore.markRead(n.id)))
+  } finally {
+    markingAll.value = false
   }
 }
 

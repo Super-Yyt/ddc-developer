@@ -191,9 +191,10 @@
               </div>
               <div class="space-y-4">
                 <div class="space-y-2">
-                  <Label>直接下载链接 *</Label>
-                  <Input v-model="form.direct_download_url" placeholder="https://example.com/download/v1.0.0.zip" />
+                  <Label>直接下载链接 <span v-if="!(form.storage && form.file_path)">*</span></Label>
+                  <Input v-model="form.direct_download_url" :placeholder="formStorageIsRuntimeSigned ? '私有存储无需填写' : 'https://example.com/download/v1.0.0.zip'" />
                   <p class="text-xs text-muted-foreground">填写完整的下载 URL，或点击上方按钮从存储选择文件</p>
+                  <p v-if="form.storage && form.file_path" class="text-xs text-muted-foreground">已关联存储文件：{{ formStorage?.name || form.storage }} / {{ form.file_path }} · {{ linkTypeLabel(formStorage) }}</p>
                 </div>
                 <div class="grid grid-cols-2 gap-4">
                   <div class="space-y-2">
@@ -331,6 +332,7 @@
                 </Button>
                 <span class="text-sm text-muted-foreground">{{ storageCurrentPath || '/' }}</span>
               </div>
+              <p class="text-xs text-muted-foreground">链接类型：{{ linkTypeLabel(selectedStorage) }}</p>
               <div v-if="loadingStorageFiles" class="flex justify-center py-4">
                 <Loader2 class="h-6 w-6 animate-spin" />
               </div>
@@ -359,6 +361,7 @@
               <p class="text-sm text-muted-foreground">{{ selectedStorageFile.size_formatted }}</p>
             </div>
           </div>
+          <p v-if="selectedStorageIsRuntimeSigned" class="text-xs text-muted-foreground mb-2">该存储为私有存储：只保存文件引用，下载地址由平台在每次请求时签名，无需填写链接。</p>
           <DialogFooter>
             <Button variant="outline" @click="closeStorageSelector">取消</Button>
             <Button :disabled="!selectedStorageFile || selectedStorageFile.is_directory" @click="confirmStorageFile">
@@ -551,7 +554,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
-import { softwareApi, versionApi, storageApi, accelerateApi, type Software, type Version, type VersionAsset, type Channel, type StorageBackend, type AccelerateRule } from '@/api/distribute'
+import { softwareApi, versionApi, storageApi, accelerateApi, isRuntimeSignedStorage, linkTypeLabel, type Software, type Version, type VersionAsset, type Channel, type StorageBackend, type AccelerateRule } from '@/api/distribute'
 import { githubApi, type GitHubAccount, type GitHubRepo, type GitHubRelease, type GitHubAsset } from '@/api/github'
 import { Plus, GitBranch, Loader2, MoreVertical, Edit, Trash2, Rocket, Archive, Download, Tag, ChevronRight, Link, Percent, HardDrive, ArrowUp, Folder, File, Github, Zap, ArrowRight } from 'lucide-vue-next'
 
@@ -637,8 +640,18 @@ const form = ref({
   file_hash: '',
   target_os: '',
   target_arch: '',
+  // 关联的存储后端与文件路径：私有存储只保存引用，不持久化签名链接
+  storage: null as string | null,
+  file_path: '',
   assets: [] as VersionAsset[],
 })
+
+// 当前存储选择器选中的存储后端及是否为运行时签名（私有）存储
+const selectedStorage = computed(() => availableStorages.value.find(s => s.id === selectedStorageId.value) || null)
+const selectedStorageIsRuntimeSigned = computed(() => isRuntimeSignedStorage(selectedStorage.value))
+// 表单通用下载链接所关联的存储
+const formStorage = computed(() => availableStorages.value.find(s => s.id === form.value.storage) || null)
+const formStorageIsRuntimeSigned = computed(() => isRuntimeSignedStorage(formStorage.value))
 
 async function loadData() {
   loading.value = true
@@ -757,6 +770,8 @@ function openEditDialog(version: Version) {
     direct_download_url: version.direct_download_url,
     file_size: version.file_size,
     file_hash: version.file_hash || '',
+    storage: version.storage ?? null,
+    file_path: version.file_path || '',
     target_os: version.target_os || '',
     target_arch: version.target_arch || '',
     assets: (sourceVersion.assets || []).map(asset => ({
@@ -765,6 +780,8 @@ function openEditDialog(version: Version) {
       download_url: asset.download_url,
       file_size: asset.file_size,
       file_hash: asset.file_hash || '',
+      storage: asset.storage ?? null,
+      file_path: asset.file_path || '',
     })),
   }
   // 设置标志位，防止 DropdownMenu 关闭事件把 Dialog 也关掉
@@ -802,9 +819,11 @@ async function submitForm() {
     download_url: asset.download_url.trim(),
     file_size: Number(asset.file_size) || 0,
     file_hash: asset.file_hash?.trim() || '',
+    storage: asset.storage ?? null,
+    file_path: asset.file_path || '',
   }))
-  if (assets.some(asset => !asset.os || !asset.download_url)) {
-    alert('平台资源必须填写操作系统和下载链接')
+  if (assets.some(asset => !asset.os || (!asset.download_url && !(asset.storage && asset.file_path)))) {
+    alert('平台资源必须填写操作系统，并填写下载链接或关联存储文件')
     return
   }
   const f = form.value
@@ -825,7 +844,7 @@ async function submitForm() {
     return
   }
   const downloadUrl = f.direct_download_url.trim()
-  if (!downloadUrl && assets.length === 0) {
+  if (!downloadUrl && assets.length === 0 && !(f.storage && f.file_path)) {
     alert('请填写直接下载链接')
     return
   }
@@ -929,12 +948,14 @@ function resetForm() {
     file_hash: '',
     target_os: '',
     target_arch: '',
+    storage: null,
+    file_path: '',
     assets: [],
   }
 }
 
 function addAsset() {
-  form.value.assets.push({ os: '', arch: '', download_url: '', file_size: 0, file_hash: '' })
+  form.value.assets.push({ os: '', arch: '', download_url: '', file_size: 0, file_hash: '', storage: null, file_path: '' })
 }
 
 function removeAsset(index: number) {
@@ -1083,24 +1104,31 @@ async function confirmStorageFile() {
   
   try {
     const storage = availableStorages.value.find(s => s.id === selectedStorageId.value)
-    const linkType = storage?.default_link_type || 'direct'
-    const res = await storageApi.generateUrl(selectedStorageId.value, selectedStorageFile.value.key, linkType, 86400 * 30)
-    
-    const url = res.data.url
-    if (res.data.expires) {
-      const expireAt = formatExpireAt(res.data.expires)
-      if (!confirm('该下载链接将在 ' + expireAt + ' 过期，过期后客户端下载会失败。仍要使用此链接吗？')) {
+    const key = selectedStorageFile.value.key
+    const size = selectedStorageFile.value.size
+
+    // 私有存储：只保存 storage + file_path 引用，下载地址由平台在每次请求时现场签名，前端不持久化任何链接
+    let url = ''
+    if (!isRuntimeSignedStorage(storage)) {
+      const linkType = storage?.default_link_type || 'direct'
+      const res = await storageApi.generateUrl(selectedStorageId.value, key, linkType, 3600)
+      if (!res.data.persistent) {
+        alert('该存储返回的是临时签名链接，不能持久化。请将存储的默认链接类型改为「无签名」或「CDN」，或使用私有存储（平台实时签名）。')
         return
       }
+      url = res.data.url
     }
-    const size = selectedStorageFile.value.size
 
     const asset = form.value.assets[activeAssetIndex.value]
     if (activeAssetIndex.value >= 0 && asset) {
+      asset.storage = selectedStorageId.value
+      asset.file_path = key
       asset.download_url = url
       asset.file_size = size
     } else {
       // 填充到通用下载链接
+      form.value.storage = selectedStorageId.value
+      form.value.file_path = key
       form.value.direct_download_url = url
       form.value.file_size = size
       form.value.file_hash = ''
@@ -1161,11 +1189,15 @@ async function confirmGithubAsset() {
   if (activeAssetIndex.value >= 0 && asset) {
     asset.download_url = selectedGithubAsset.value.browser_download_url
     asset.file_size = selectedGithubAsset.value.size
+    asset.storage = null
+    asset.file_path = ''
   } else {
-    // 填充到通用下载链接
+    // 填充到通用下载链接（改用 GitHub 直链，清空存储引用）
     form.value.direct_download_url = selectedGithubAsset.value.browser_download_url
     form.value.file_size = selectedGithubAsset.value.size
     form.value.file_hash = ''
+    form.value.storage = null
+    form.value.file_path = ''
   }
   
   // 如果有选中的 Release，填充版本信息（仅通用模式，且仅在新建时；编辑时不覆盖用户已有字段）
@@ -1192,16 +1224,6 @@ function errMsg(e: any, fallback: string) {
     return JSON.stringify(d)
   }
   return d || e?.message || fallback
-}
-
-// 后端 generate_url 返回的 expires 为秒数时长（如 2592000）；兼容秒级/毫秒级时间戳
-function formatExpireAt(expires: number) {
-  const n = Number(expires)
-  let ms: number
-  if (n < 1e10) ms = Date.now() + n * 1000
-  else if (n < 1e13) ms = n * 1000
-  else ms = n
-  return new Date(ms).toLocaleString()
 }
 
 watch(softwareId, () => loadData())

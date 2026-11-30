@@ -34,6 +34,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
@@ -42,12 +43,18 @@ import { Button } from '@/components/ui/button'
 import { Code2, UserCircle, Sun, Moon } from 'lucide-vue-next'
 
 const { t } = useI18n()
+const route = useRoute()
 const authStore = useAuthStore()
 const themeStore = useThemeStore()
 const isLoading = ref(false)
 
 function handleSSOLogin() {
   isLoading.value = true
+  // 守卫带来的 ?redirect= 需跨 SSO 跳转保留：存 sessionStorage，由 CallbackView 取回
+  const redirect = route.query.redirect
+  if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) {
+    sessionStorage.setItem('login_redirect', redirect)
+  }
   authStore.loginWithSSO()
 }
 

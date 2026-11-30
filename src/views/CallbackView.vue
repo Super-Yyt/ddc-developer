@@ -32,14 +32,13 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Loader2, AlertCircle, CheckCircle } from 'lucide-vue-next'
 
-const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -56,11 +55,14 @@ onMounted(async () => {
     const accessToken = (hashParams.get('access_token') || queryParams.get('access_token')) as string
     const refreshToken = (hashParams.get('refresh_token') || queryParams.get('refresh_token')) as string
     if (!accessToken || !refreshToken) { error.value = t('auth.invalidCredentials'); isLoading.value = false; return }
-    // 立即从地址栏清除 token，避免残留在浏览器历史/分享链接中
-    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    // 立即从地址栏清除 token，避免残留在浏览器历史/分享链接中（query 模式下 token 在 search 里，必须一并去掉）
+    window.history.replaceState(null, '', window.location.pathname)
     authStore.setTokens({ access_token: accessToken, refresh_token: refreshToken })
     await authStore.fetchUser()
-    router.push('/dashboard')
+    // 优先回到登录前被拦截的页面（LoginView 写入），仅接受站内相对路径
+    const saved = sessionStorage.getItem('login_redirect')
+    sessionStorage.removeItem('login_redirect')
+    router.push(saved && saved.startsWith('/') && !saved.startsWith('//') ? saved : '/dashboard')
   } catch (err: any) { error.value = err.message || t('auth.processError'); isLoading.value = false }
 })
 </script>

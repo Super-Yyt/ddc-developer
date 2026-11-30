@@ -29,7 +29,7 @@ const router = createRouter({
       children: [
         { path: '', name: 'dashboard', component: () => import('@/views/DashboardView.vue') },
         { path: 'dynamic', name: 'dynamic', component: () => import('@/views/DynamicView.vue') },
-        { path: 'osgames', name: 'osgames', component: () => import('@/views/OSGamesView.vue') },
+        { path: 'osgames', name: 'osgames', redirect: { name: 'osgames-games' } },
         { path: 'oauth2/applications', name: 'oauth2-applications', component: () => import('@/views/oauth2/ApplicationListView.vue') },
         // 分发模块
         { path: 'distribute/storages', name: 'storages', component: () => import('@/views/distribute/StorageListView.vue') },
@@ -47,7 +47,7 @@ const router = createRouter({
         // 商店模块
         { path: 'store', name: 'store', component: () => import('@/views/store/StoreBrowseView.vue') },
         { path: 'store/my-apps', name: 'store-my-apps', component: () => import('@/views/store/StoreMyAppsView.vue') },
-        { path: 'store/manage', name: 'store-manage', component: () => import('@/views/store/StoreReviewView.vue') },
+        { path: 'store/manage', name: 'store-manage', component: () => import('@/views/store/StoreReviewView.vue'), meta: { requiresStaff: true } },
         { path: 'store/feedback/:id', name: 'store-feedback-detail', component: () => import('@/views/store/StoreFeedbackDetailView.vue') },
         { path: 'store/feedback/:id/issue/:issueId', name: 'store-feedback-issue', component: () => import('@/views/store/StoreFeedbackIssueView.vue') },
         // OSGames
@@ -67,13 +67,22 @@ const router = createRouter({
     { path: '/profile', name: 'profile', component: () => import('@/views/ProfileView.vue'), meta: { requiresAuth: true } },
     { path: '/beta/redeem', name: 'beta-redeem', component: () => import('@/views/distribute/BetaRedeemView.vue'), meta: { requiresAuth: true } },
     { path: '/beta-store', name: 'beta-store', component: () => import('@/views/distribute/BetaStoreView.vue') },
+    // 404 兜底
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue') },
   ],
 })
 
-router.beforeEach(async (to, from, next) => {
+router.beforeEach(async (to, _from, next) => {
   const authStore = useAuthStore()
-  await authStore.init()
-  if (to.meta.requiresAuth && !authStore.isAuthenticated) { next('/login'); return }
+  // init 失败（网络错误 / token 失效且刷新失败）不应让导航抛错白屏：清 token 并带 redirect 去登录页
+  try {
+    await authStore.init()
+  } catch {
+    authStore.clearTokens()
+    next({ path: '/login', query: { redirect: to.fullPath } })
+    return
+  }
+  if (to.meta.requiresAuth && !authStore.isAuthenticated) { next({ path: '/login', query: { redirect: to.fullPath } }); return }
   if (to.meta.requiresStaff && !authStore.user?.is_staff) { next('/dashboard'); return }
   if (to.meta.guest && authStore.isAuthenticated) { next('/dashboard'); return }
   next()

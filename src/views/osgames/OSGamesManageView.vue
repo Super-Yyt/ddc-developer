@@ -9,7 +9,7 @@
         <Button variant="outline" size="sm" @click="$router.push('/dashboard/osgames/categories')">
           <Tags class="mr-2 h-4 w-4" />分类管理
         </Button>
-        <Badge variant="outline" class="text-sm">待审核: {{ pendingCount }}</Badge>
+        <Badge variant="outline" class="text-sm">待审核: {{ pendingTotal }}</Badge>
       </div>
     </div>
 
@@ -35,7 +35,7 @@
         <CardContent class="p-4">
           <div class="flex gap-4">
             <div class="h-16 w-16 rounded-xl bg-muted/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
-              <img v-if="game.icon_url" :src="game.icon_url" class="w-full h-full object-contain" />
+              <img v-if="game.icon_url" :src="game.icon_url" :alt="game.name" class="w-full h-full object-contain" />
               <Package v-else class="h-7 w-7 text-muted-foreground" />
             </div>
             <div class="flex-1 min-w-0">
@@ -63,16 +63,19 @@
                 <Shield class="mr-1 h-3 w-3" />查看详情
               </Button>
               <template v-if="game.status === 'pending'">
-                <Button size="sm" variant="default" @click="approveGame(game)">
-                  <Check class="mr-1 h-3 w-3" />通过
+                <Button size="sm" variant="default" :disabled="actingId === game.id" @click="approveGame(game)">
+                  <Loader2 v-if="actingId === game.id" class="mr-1 h-3 w-3 animate-spin" />
+                  <Check v-else class="mr-1 h-3 w-3" />通过
                 </Button>
-                <Button size="sm" variant="destructive" @click="rejectGame(game)">
-                  <X class="mr-1 h-3 w-3" />拒绝
+                <Button size="sm" variant="destructive" :disabled="actingId === game.id" @click="rejectGame(game)">
+                  <Loader2 v-if="actingId === game.id" class="mr-1 h-3 w-3 animate-spin" />
+                  <X v-else class="mr-1 h-3 w-3" />拒绝
                 </Button>
               </template>
               <template v-if="game.status === 'published'">
-                <Button size="sm" variant="destructive" @click="takedownGame(game)">
-                  <Ban class="mr-1 h-3 w-3" />下架
+                <Button size="sm" variant="destructive" :disabled="actingId === game.id" @click="takedownGame(game)">
+                  <Loader2 v-if="actingId === game.id" class="mr-1 h-3 w-3 animate-spin" />
+                  <Ban v-else class="mr-1 h-3 w-3" />下架
                 </Button>
               </template>
             </div>
@@ -89,7 +92,7 @@
         </DialogHeader>
         <div v-if="selectedGame" class="space-y-4 py-4">
           <div class="flex gap-4">
-            <img v-if="selectedGame.icon_url" :src="selectedGame.icon_url" class="h-20 w-20 rounded-xl object-contain border" />
+            <img v-if="selectedGame.icon_url" :src="selectedGame.icon_url" :alt="selectedGame.name" class="h-20 w-20 rounded-xl object-contain border" />
             <div>
               <h2 class="text-xl font-bold">{{ selectedGame.name }}</h2>
               <p class="text-muted-foreground">{{ selectedGame.subtitle }}</p>
@@ -154,7 +157,7 @@
           <div v-if="selectedGame.screenshots?.length" class="border-t pt-4">
             <h4 class="font-medium mb-2">截图</h4>
             <div class="flex gap-2 overflow-x-auto">
-              <img v-for="s in selectedGame.screenshots" :key="s.id" :src="s.image_url" class="h-32 rounded-lg border object-cover" />
+              <img v-for="s in selectedGame.screenshots" :key="s.id" :src="s.image_url" :alt="`${selectedGame.name} 截图`" class="h-32 rounded-lg border object-cover" />
             </div>
           </div>
 
@@ -218,16 +221,19 @@
                 <Textarea v-model="reviewNote" placeholder="输入拒绝或下架的理由..." class="min-h-[80px]" />
               </div>
               <div class="flex gap-2" v-if="selectedGame.status === 'pending'">
-                <Button class="flex-1" @click="approveGame(selectedGame)">
-                  <Check class="mr-2 h-4 w-4" />通过上架
+                <Button class="flex-1" :disabled="actingId === selectedGame.id" @click="approveApp(selectedGame, reviewNote)">
+                  <Loader2 v-if="actingId === selectedGame.id" class="mr-2 h-4 w-4 animate-spin" />
+                  <Check v-else class="mr-2 h-4 w-4" />通过上架
                 </Button>
-                <Button class="flex-1" variant="destructive" @click="rejectGame(selectedGame)">
-                  <X class="mr-2 h-4 w-4" />拒绝
+                <Button class="flex-1" variant="destructive" :disabled="actingId === selectedGame.id" @click="rejectApp(selectedGame, reviewNote)">
+                  <Loader2 v-if="actingId === selectedGame.id" class="mr-2 h-4 w-4 animate-spin" />
+                  <X v-else class="mr-2 h-4 w-4" />拒绝
                 </Button>
               </div>
               <div v-if="selectedGame.status === 'published'">
-                <Button class="w-full" variant="destructive" @click="takedownGame(selectedGame)">
-                  <Ban class="mr-2 h-4 w-4" />下架
+                <Button class="w-full" variant="destructive" :disabled="actingId === selectedGame.id" @click="takedownApp(selectedGame, reviewNote)">
+                  <Loader2 v-if="actingId === selectedGame.id" class="mr-2 h-4 w-4 animate-spin" />
+                  <Ban v-else class="mr-2 h-4 w-4" />下架
                 </Button>
               </div>
             </div>
@@ -239,12 +245,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Package, Loader2, Check, X, Ban, Shield, Tags, Copy, ExternalLink } from 'lucide-vue-next'
@@ -257,6 +262,10 @@ const showDetailDialog = ref(false)
 const selectedGame = ref<OSGamesGame | null>(null)
 const reviewNote = ref('')
 const savingBadges = ref(false)
+// 正在执行审核操作的游戏 id，用于禁用对应按钮并显示 spinner
+const actingId = ref('')
+// 待审核总数（独立于当前 Tab 列表加载，避免切换 Tab 后徽章数字失真）
+const pendingTotal = ref(0)
 
 const tabs = [
   { label: '待审核', value: 'pending' },
@@ -265,7 +274,14 @@ const tabs = [
   { label: '全部', value: 'all' },
 ]
 
-const pendingCount = computed(() => games.value.filter(g => g.status === 'pending').length)
+async function loadPendingTotal() {
+  try {
+    const res = await osgamesApi.adminPending('pending')
+    pendingTotal.value = (res.data || []).length
+  } catch {
+    // 计数加载失败不阻塞页面，也不重复弹窗（loadGames 已提示错误）
+  }
+}
 
 function switchTab(value: string) {
   currentTab.value = value
@@ -336,50 +352,69 @@ async function saveBadges() {
   }
 }
 
-async function approveApp(game: OSGamesGame) {
+// note/reason 由调用方显式传入：对话框传 reviewNote，列表快捷按钮传独立值，避免残留备注串到其它游戏
+async function approveApp(game: OSGamesGame, note: string) {
   if (!confirm(`确定要通过 "${game.name}" 的上架申请吗？`)) return
+  actingId.value = game.id
   try {
-    await osgamesApi.adminApprove(game.id, { note: reviewNote.value })
+    await osgamesApi.adminApprove(game.id, { note })
     showDetailDialog.value = false
     await loadGames()
+    loadPendingTotal()
   } catch (e: any) {
     alert('操作失败: ' + (e.response?.data?.error || e.message))
+  } finally {
+    actingId.value = ''
   }
 }
 
-async function rejectApp(game: OSGamesGame) {
+async function rejectApp(game: OSGamesGame, reason: string) {
   if (!confirm(`确定要拒绝 "${game.name}" 的上架申请吗？`)) return
+  actingId.value = game.id
   try {
-    await osgamesApi.adminReject(game.id, { reason: reviewNote.value })
+    await osgamesApi.adminReject(game.id, { reason })
     showDetailDialog.value = false
     await loadGames()
+    loadPendingTotal()
   } catch (e: any) {
     alert('操作失败: ' + (e.response?.data?.error || e.message))
+  } finally {
+    actingId.value = ''
   }
 }
 
-async function takedownApp(game: OSGamesGame) {
+async function takedownApp(game: OSGamesGame, reason: string) {
   if (!confirm(`确定要下架 "${game.name}" 吗？`)) return
+  actingId.value = game.id
   try {
-    await osgamesApi.adminTakedown(game.id, { reason: reviewNote.value || '管理员下架' })
+    await osgamesApi.adminTakedown(game.id, { reason: reason || '管理员下架' })
     showDetailDialog.value = false
     await loadGames()
+    loadPendingTotal()
   } catch (e: any) {
     alert('操作失败: ' + (e.response?.data?.error || e.message))
+  } finally {
+    actingId.value = ''
   }
 }
 
-// 快捷操作（列表中直接点击）
+// 快捷操作（列表中直接点击）：不读取对话框里的 reviewNote
 function approveGame(game: OSGamesGame) {
-  approveApp(game)
+  approveApp(game, '')
 }
 
 function rejectGame(game: OSGamesGame) {
-  rejectApp(game)
+  const reason = prompt('请输入拒绝理由')
+  if (reason === null) return
+  if (!reason.trim()) {
+    alert('请输入拒绝理由')
+    return
+  }
+  rejectApp(game, reason.trim())
 }
 
 function takedownGame(game: OSGamesGame) {
-  takedownApp(game)
+  takedownApp(game, '')
 }
 
 function getStatusName(s: string) {
@@ -401,5 +436,6 @@ function formatDate(date: string) {
 
 onMounted(() => {
   loadGames()
+  loadPendingTotal()
 })
 </script>

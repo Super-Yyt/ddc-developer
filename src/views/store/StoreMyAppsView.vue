@@ -12,6 +12,10 @@
 
     <!-- 应用列表 -->
     <div v-if="loading" class="flex justify-center py-12"><Loader2 class="h-8 w-8 animate-spin" /></div>
+    <div v-else-if="error" class="text-center py-12 text-muted-foreground">
+      <p class="text-destructive">{{ error }}</p>
+      <Button variant="outline" class="mt-4" @click="loadApps()">重试</Button>
+    </div>
     <div v-else-if="apps.length === 0" class="text-center py-12 text-muted-foreground">
       <Package class="h-12 w-12 mx-auto mb-4 opacity-50" />
       <p>你还没有发布任何应用</p>
@@ -50,11 +54,18 @@
             <Button variant="outline" size="sm" class="flex-1" @click="viewFeedbacks(app)">
               <MessageSquare class="mr-1 h-3 w-3" />反馈
             </Button>
-            <Button v-if="app.status === 'draft' || app.status === 'rejected' || app.status === 'removed'" size="sm" class="flex-1" @click="publishApp(app)">提交审核</Button>
-            <Button v-if="app.status === 'pending'" variant="outline" size="sm" class="flex-1" @click="cancelReview(app)">撤销审核</Button>
-            <Button v-if="app.status === 'published'" variant="destructive" size="sm" class="flex-1" @click="unpublishApp(app)">下架</Button>
-            <Button variant="ghost" size="icon" class="h-8 w-8 text-destructive" @click="deleteApp(app)">
-              <Trash2 class="h-4 w-4" />
+            <Button v-if="app.status === 'draft' || app.status === 'rejected' || app.status === 'removed'" size="sm" class="flex-1" :disabled="actingId !== null" @click="publishApp(app)">
+              <Loader2 v-if="actingId === app.id" class="mr-1 h-3 w-3 animate-spin" />提交审核
+            </Button>
+            <Button v-if="app.status === 'pending'" variant="outline" size="sm" class="flex-1" :disabled="actingId !== null" @click="cancelReview(app)">
+              <Loader2 v-if="actingId === app.id" class="mr-1 h-3 w-3 animate-spin" />撤销审核
+            </Button>
+            <Button v-if="app.status === 'published'" variant="destructive" size="sm" class="flex-1" :disabled="actingId !== null" @click="unpublishApp(app)">
+              <Loader2 v-if="actingId === app.id" class="mr-1 h-3 w-3 animate-spin" />下架
+            </Button>
+            <Button variant="ghost" size="icon" class="h-8 w-8 text-destructive" :disabled="actingId !== null" @click="deleteApp(app)">
+              <Loader2 v-if="actingId === app.id" class="h-4 w-4 animate-spin" />
+              <Trash2 v-else class="h-4 w-4" />
             </Button>
           </div>
         </CardContent>
@@ -132,22 +143,23 @@
             <div v-if="form.use_distribute" class="space-y-4 mb-4 p-3 rounded-lg border">
               <div class="space-y-2">
                 <Label>选择软件</Label>
-                <select v-model="form.software" @change="onSoftwareChange" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+                <select v-model="form.software" @change="onSoftwareChange()" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
                   <option value="">选择软件</option>
                   <option v-for="sw in softwares" :key="sw.id" :value="sw.id">{{ sw.name }}</option>
                 </select>
+                <p v-if="softwaresError" class="text-xs text-destructive">{{ softwaresError }}</p>
               </div>
               <div v-if="form.software && channels.length > 0" class="space-y-2">
                 <Label>选择渠道</Label>
-                <select v-model="form.channel" @change="onChannelChange" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+                <select v-model="form.channel" @change="onChannelChange()" class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
                   <option value="">选择渠道</option>
                   <option v-for="ch in channels" :key="ch.id" :value="ch.id">
                     {{ ch.name }} ({{ getChannelTypeName(ch.channel_type) }})
                   </option>
                 </select>
               </div>
-              <div v-if="form.software && channels.length === 0" class="text-sm text-muted-foreground">
-                该软件暂无渠道，请先在分发模块创建渠道
+              <div v-if="form.software && channels.length === 0" class="text-sm" :class="channelsError ? 'text-destructive' : 'text-muted-foreground'">
+                {{ channelsError || '该软件暂无渠道，请先在分发模块创建渠道' }}
               </div>
               <div v-if="form.channel && selectedChannelVersion" class="space-y-2">
                 <Label>当前渠道最新版本</Label>
@@ -159,8 +171,8 @@
                   <p><span class="font-medium">文件大小:</span> {{ formatFileSize(selectedChannelVersion.file_size) }}</p>
                 </div>
               </div>
-              <div v-if="form.channel && !selectedChannelVersion" class="text-sm text-muted-foreground">
-                该渠道暂无已发布版本
+              <div v-if="form.channel && !selectedChannelVersion" class="text-sm" :class="versionError ? 'text-destructive' : 'text-muted-foreground'">
+                {{ versionError || '该渠道暂无已发布版本' }}
               </div>
             </div>
             <div class="grid grid-cols-2 gap-4">
@@ -248,7 +260,12 @@ import { storeApi, type StoreApp, type StoreCategory } from '@/api/store'
 import { softwareApi, versionApi, channelApi, type Software, type Version, type Channel } from '@/api/distribute'
 
 const router = useRouter()
-const loading = ref(false)
+const loading = ref(true)
+const error = ref('')
+const actingId = ref<string | null>(null)
+const channelsError = ref('')
+const versionError = ref('')
+const softwaresError = ref('')
 const apps = ref<StoreApp[]>([])
 const categories = ref<StoreCategory[]>([])
 const softwares = ref<Software[]>([])
@@ -271,46 +288,80 @@ const form = ref({
   developer_contact_custom: '', support_url: '',
 })
 
+// 统一错误文案：error → detail → 整个对象 JSON → e.message
+function errMsg(e: any): string {
+  const d = e?.response?.data
+  if (typeof d === 'string') return d
+  const picked = d?.error || d?.detail
+  if (picked) return typeof picked === 'string' ? picked : JSON.stringify(picked)
+  if (d && typeof d === 'object') return JSON.stringify(d)
+  return e?.message || '请求失败'
+}
+
 async function loadSoftwares() {
   try {
     const res = await softwareApi.list()
     softwares.value = res.data
-  } catch (e) { /* ignore */ }
+    softwaresError.value = ''
+  } catch (e) {
+    console.error('加载软件列表失败:', e)
+    softwaresError.value = '软件列表加载失败'
+  }
 }
 
-async function onSoftwareChange() {
+// keepSelection=true（编辑回填）时不清空 channel/version
+async function onSoftwareChange(keepSelection = false) {
+  if (!keepSelection) {
+    form.value.channel = ''
+    form.value.version = ''
+  }
   channels.value = []
   selectedChannelVersion.value = null
-  form.value.channel = ''
-  form.value.version = ''
+  channelsError.value = ''
+  versionError.value = ''
   if (!form.value.software) return
   try {
     const res = await channelApi.list(form.value.software)
     channels.value = res.data
-  } catch (e) { /* ignore */ }
+  } catch (e) {
+    console.error('加载渠道失败:', e)
+    channelsError.value = '渠道加载失败：' + errMsg(e)
+  }
 }
 
-async function onChannelChange() {
+// 从版本列表中选出目标版本（未指定则取最新已发布）并回填表单
+function applyChannelVersion(versions: Version[], targetVersionId?: string) {
+  const channelVersions = versions.filter((v: Version) => v.channel === form.value.channel && v.status === 'released')
+  // 按版本代码降序取最新
+  channelVersions.sort((a: Version, b: Version) => (b.version_code || 0) - (a.version_code || 0))
+  // 指定版本（编辑回填）时只认该版本，找不到则保留表单原值不覆盖
+  const target = targetVersionId
+    ? channelVersions.find((v: Version) => v.id === targetVersionId)
+    : channelVersions[0]
+  if (!target) return
+  selectedChannelVersion.value = target
+  form.value.version = target.id
+  // 自动填充
+  form.value.download_url = target.direct_download_url || ''
+  form.value.current_version = target.version || ''
+  form.value.file_size = target.file_size || 0
+}
+
+async function onChannelChange(targetVersionId?: string) {
   selectedChannelVersion.value = null
-  form.value.version = ''
-  if (!form.value.channel) return
+  versionError.value = ''
+  if (!form.value.channel) {
+    form.value.version = ''
+    return
+  }
   try {
     // 加载该渠道的最新已发布版本
     const res = await versionApi.list(form.value.software)
-    const channelVersions = (res.data || []).filter((v: Version) => v.channel === form.value.channel && v.status === 'released')
-    if (channelVersions.length > 0) {
-      // 按版本代码降序取最新
-      channelVersions.sort((a: Version, b: Version) => (b.version_code || 0) - (a.version_code || 0))
-      const latest = channelVersions[0]
-      if (!latest) return
-      selectedChannelVersion.value = latest
-      form.value.version = latest.id
-      // 自动填充
-      form.value.download_url = latest.direct_download_url || ''
-      form.value.current_version = latest.version || ''
-      form.value.file_size = latest.file_size || 0
-    }
-  } catch (e) { /* ignore */ }
+    applyChannelVersion(res.data || [], targetVersionId)
+  } catch (e) {
+    console.error('加载版本失败:', e)
+    versionError.value = '版本加载失败：' + errMsg(e)
+  }
 }
 
 function getChannelTypeName(type: string) {
@@ -335,19 +386,33 @@ function openCreateDialog() {
   showDialog.value = true
 }
 
-function editApp(app: StoreApp) {
+async function editApp(app: StoreApp) {
   editingApp.value = app
   form.value = { name: app.name, slug: app.slug, subtitle: app.subtitle, short_description: app.short_description, description: app.description, category: app.category || '', tags: app.tags || [], icon_url: app.icon_url, cover_url: app.cover_url, download_url: app.download_url, website_url: app.website_url, source_url: app.source_url, platforms: app.platforms || [], current_version: app.current_version, version_code: app.version_code, file_size: app.file_size || 0, price: Number(app.price), is_free: app.is_free, developer_name: app.developer_name, use_distribute: app.use_distribute || false, software: app.software || '', version: app.version || '', channel: (app as any).channel || '', developer_email: app.developer_email || '', developer_qq: app.developer_qq || '', developer_wechat: app.developer_wechat || '', developer_contact_custom: app.developer_contact_custom || '', support_url: app.support_url || '' }
   screenshotsText.value = (app.screenshots || []).map(s => s.image_url).join('\n')
   tagsText.value = (app.tags || []).join(', ')
-  // 如果关联了分发系统，加载渠道列表
-  if (app.software) {
-    onSoftwareChange()
-  } else {
-    channels.value = []
-    selectedChannelVersion.value = null
-  }
+  channels.value = []
+  selectedChannelVersion.value = null
+  channelsError.value = ''
+  versionError.value = ''
   showDialog.value = true
+  // 如果关联了分发系统：加载渠道与版本，把 selectedChannelVersion 回填为 app.version 对应项（不改动 version）
+  if (app.software) {
+    try {
+      const [chRes, verRes] = await Promise.all([channelApi.list(app.software), versionApi.list(app.software)])
+      if (editingApp.value?.id !== app.id) return // 对话框已关闭或切换到其他应用
+      channels.value = chRes.data
+      const versions: Version[] = verRes.data || []
+      const current = versions.find((v: Version) => v.id === app.version)
+      if (current) {
+        form.value.channel = current.channel
+        applyChannelVersion(versions, app.version)
+      }
+    } catch (e) {
+      console.error('加载分发信息失败:', e)
+      channelsError.value = '渠道加载失败：' + errMsg(e)
+    }
+  }
 }
 
 function closeDialog() { showDialog.value = false; editingApp.value = null }
@@ -391,26 +456,38 @@ async function submitForm() {
 }
 
 async function publishApp(app: StoreApp) {
+  if (actingId.value) return
+  actingId.value = app.id
   try { await storeApi.publishApp(app.id); await loadApps() }
-  catch (e: any) { alert('提交失败: ' + (e.response?.data?.error || e.message)) }
+  catch (e: any) { alert('提交失败: ' + errMsg(e)) }
+  finally { actingId.value = null }
 }
 
 async function cancelReview(app: StoreApp) {
   if (!confirm('确定要撤销审核吗？应用将回到草稿状态。')) return
+  if (actingId.value) return
+  actingId.value = app.id
   try { await storeApi.cancelReview(app.id); await loadApps() }
-  catch (e: any) { alert('撤销失败: ' + (e.response?.data?.error || e.message)) }
+  catch (e: any) { alert('撤销失败: ' + errMsg(e)) }
+  finally { actingId.value = null }
 }
 
 async function unpublishApp(app: StoreApp) {
   if (!confirm('确定要下架吗？')) return
+  if (actingId.value) return
+  actingId.value = app.id
   try { await storeApi.unpublishApp(app.id); await loadApps() }
-  catch (e: any) { alert('下架失败: ' + (e.response?.data?.error || e.message)) }
+  catch (e: any) { alert('下架失败: ' + errMsg(e)) }
+  finally { actingId.value = null }
 }
 
 async function deleteApp(app: StoreApp) {
   if (!confirm('确定要删除吗？此操作不可恢复。')) return
+  if (actingId.value) return
+  actingId.value = app.id
   try { await storeApi.deleteApp(app.id); await loadApps() }
-  catch (e: any) { alert('删除失败: ' + (e.response?.data?.error || e.message)) }
+  catch (e: any) { alert('删除失败: ' + errMsg(e)) }
+  finally { actingId.value = null }
 }
 
 // 查看应用反馈
@@ -434,13 +511,21 @@ function formatNumber(num: number) {
 
 async function loadApps() {
   loading.value = true
+  error.value = ''
   try { const res = await storeApi.myApps(); apps.value = res.data }
-  finally { loading.value = false }
+  catch (e) {
+    console.error('加载应用列表失败:', e)
+    error.value = '应用列表加载失败：' + errMsg(e)
+  } finally { loading.value = false }
 }
 
 onMounted(async () => {
-  const res = await storeApi.categories()
-  categories.value = res.data
+  try {
+    const res = await storeApi.categories()
+    categories.value = res.data
+  } catch (e) {
+    console.error('加载分类失败:', e)
+  }
   await Promise.all([loadApps(), loadSoftwares()])
 })
 </script>

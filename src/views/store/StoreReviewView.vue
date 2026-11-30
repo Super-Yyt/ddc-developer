@@ -6,7 +6,7 @@
         <p class="text-muted-foreground mt-1">审核开发者提交的应用上架申请</p>
       </div>
       <div class="flex gap-2">
-        <Badge variant="outline" class="text-sm">待审核: {{ pendingCount }}</Badge>
+        <Badge variant="outline" class="text-sm">待审核: {{ pendingTotal }}</Badge>
       </div>
     </div>
 
@@ -64,7 +64,7 @@
       </div>
       <div v-else-if="apps.length === 0" class="text-center py-12 text-muted-foreground">
         <Package class="h-12 w-12 mx-auto mb-4 opacity-50" />
-        <p>暂无{{ currentTab === 'pending' ? '待审核' : currentTab === 'published' ? '已上架' : '已拒绝' }}的应用</p>
+        <p>暂无{{ currentTab === 'pending' ? '待审核' : currentTab === 'published' ? '已上架' : currentTab === 'rejected' ? '已拒绝' : '' }}的应用</p>
       </div>
       <div v-else class="space-y-4">
         <Card v-for="app in apps" :key="app.id" class="hover:shadow-md transition-shadow">
@@ -90,16 +90,19 @@
               <div class="flex flex-col gap-2">
                 <Button size="sm" @click="viewDetail(app)">查看详情</Button>
                 <template v-if="app.status === 'pending'">
-                  <Button size="sm" variant="default" @click="approveApp(app)">
-                    <Check class="mr-1 h-3 w-3" />通过
+                  <Button size="sm" variant="default" :disabled="actingId !== null" @click="approveApp(app)">
+                    <Loader2 v-if="actingId === app.id" class="mr-1 h-3 w-3 animate-spin" />
+                    <Check v-else class="mr-1 h-3 w-3" />通过
                   </Button>
-                  <Button size="sm" variant="destructive" @click="rejectApp(app)">
-                    <X class="mr-1 h-3 w-3" />拒绝
+                  <Button size="sm" variant="destructive" :disabled="actingId !== null" @click="rejectApp(app, true)">
+                    <Loader2 v-if="actingId === app.id" class="mr-1 h-3 w-3 animate-spin" />
+                    <X v-else class="mr-1 h-3 w-3" />拒绝
                   </Button>
                 </template>
                 <template v-if="app.status === 'published'">
-                  <Button size="sm" variant="destructive" @click="takedownApp(app)">
-                    <Ban class="mr-1 h-3 w-3" />撤销上架
+                  <Button size="sm" variant="destructive" :disabled="actingId !== null" @click="takedownApp(app)">
+                    <Loader2 v-if="actingId === app.id" class="mr-1 h-3 w-3 animate-spin" />
+                    <Ban v-else class="mr-1 h-3 w-3" />撤销上架
                   </Button>
                 </template>
               </div>
@@ -233,16 +236,19 @@
               <div class="space-y-2">
                 <textarea v-model="reviewNote" class="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm" placeholder="拒绝/下架理由（可选）..." />
                 <div class="flex gap-2" v-if="selectedApp.status === 'pending'">
-                  <Button class="flex-1" @click="approveApp(selectedApp)">
-                    <Check class="mr-2 h-4 w-4" />通过上架
+                  <Button class="flex-1" :disabled="actingId !== null" @click="approveApp(selectedApp)">
+                    <Loader2 v-if="actingId === selectedApp.id" class="mr-2 h-4 w-4 animate-spin" />
+                    <Check v-else class="mr-2 h-4 w-4" />通过上架
                   </Button>
-                  <Button class="flex-1" variant="destructive" @click="rejectApp(selectedApp)">
-                    <X class="mr-2 h-4 w-4" />拒绝
+                  <Button class="flex-1" variant="destructive" :disabled="actingId !== null" @click="rejectApp(selectedApp)">
+                    <Loader2 v-if="actingId === selectedApp.id" class="mr-2 h-4 w-4 animate-spin" />
+                    <X v-else class="mr-2 h-4 w-4" />拒绝
                   </Button>
                 </div>
                 <div v-if="selectedApp.status === 'published'">
-                  <Button class="w-full" variant="destructive" @click="takedownApp(selectedApp)">
-                    <Ban class="mr-2 h-4 w-4" />撤销上架（整改）
+                  <Button class="w-full" variant="destructive" :disabled="actingId !== null" @click="takedownApp(selectedApp)">
+                    <Loader2 v-if="actingId === selectedApp.id" class="mr-2 h-4 w-4 animate-spin" />
+                    <Ban v-else class="mr-2 h-4 w-4" />撤销上架（整改）
                   </Button>
                 </div>
               </div>
@@ -294,7 +300,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted } from 'vue'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -313,6 +319,8 @@ const showDetailDialog = ref(false)
 const selectedApp = ref<StoreApp | null>(null)
 const reviewNote = ref('')
 const savingBadges = ref(false)
+const actingId = ref<string | null>(null)
+const pendingTotal = ref(0)
 
 // 分类管理相关状态
 const categories = ref<(StoreCategory & { is_active?: boolean; sort_order?: number })[]>([])
@@ -336,7 +344,26 @@ const tabs = [
   { label: '分类管理', value: 'categories' },
 ]
 
-const pendingCount = computed(() => apps.value.filter(a => a.status === 'pending').length)
+// 统一错误文案：error → detail → 整个对象 JSON → e.message
+function errMsg(e: any): string {
+  const d = e?.response?.data
+  if (typeof d === 'string') return d
+  const picked = d?.error || d?.detail
+  if (picked) return typeof picked === 'string' ? picked : JSON.stringify(picked)
+  if (d && typeof d === 'object') return JSON.stringify(d)
+  return e?.message || '请求失败'
+}
+
+// 顶部"待审核"计数：单独取 pending 列表长度（当前标签页可能不是 pending）
+async function loadPendingTotal() {
+  try {
+    const res = await storeApi.adminApps('pending')
+    pendingTotal.value = (res.data || []).length
+  } catch (e) {
+    // 403 等错误已由 loadApps 统一提示，这里只记录
+    console.error('加载待审核数量失败:', e)
+  }
+}
 
 function switchTab(value: string) {
   currentTab.value = value
@@ -458,37 +485,60 @@ async function saveBadges() {
 
 async function approveApp(app: StoreApp) {
   if (!confirm(`确定要通过 "${app.name}" 的上架申请吗？`)) return
+  if (actingId.value) return
+  actingId.value = app.id
   try {
     await storeApi.adminApprove(app.id, { note: reviewNote.value })
     showDetailDialog.value = false
     await loadApps()
+    await loadPendingTotal()
     alert('已通过')
   } catch (e: any) {
-    alert('操作失败: ' + (e.response?.data?.error || e.message))
+    alert('操作失败: ' + errMsg(e))
+  } finally {
+    actingId.value = null
   }
 }
 
-async function rejectApp(app: StoreApp) {
-  if (!confirm(`确定要拒绝 "${app.name}" 的上架申请吗？`)) return
+async function rejectApp(app: StoreApp, fromList = false) {
+  // 列表级拒绝没有理由输入框，用 prompt 收集；对话框内沿用 reviewNote
+  let reason = reviewNote.value
+  if (fromList) {
+    const input = prompt(`确定要拒绝 "${app.name}" 的上架申请吗？请输入拒绝理由：`)
+    if (input === null) return
+    reason = input.trim()
+  } else {
+    if (!confirm(`确定要拒绝 "${app.name}" 的上架申请吗？`)) return
+  }
+  if (actingId.value) return
+  actingId.value = app.id
   try {
-    await storeApi.adminReject(app.id, { reason: reviewNote.value })
+    await storeApi.adminReject(app.id, { reason })
     showDetailDialog.value = false
     await loadApps()
+    await loadPendingTotal()
     alert('已拒绝')
   } catch (e: any) {
-    alert('操作失败: ' + (e.response?.data?.error || e.message))
+    alert('操作失败: ' + errMsg(e))
+  } finally {
+    actingId.value = null
   }
 }
 
 async function takedownApp(app: StoreApp) {
   if (!confirm(`确定要撤销 "${app.name}" 的上架吗？应用将需要整改后重新提交。`)) return
+  if (actingId.value) return
+  actingId.value = app.id
   try {
     await storeApi.adminTakedown(app.id, { reason: reviewNote.value || '管理员撤销上架，需要整改' })
     showDetailDialog.value = false
     await loadApps()
+    await loadPendingTotal()
     alert('已撤销上架')
   } catch (e: any) {
-    alert('操作失败: ' + (e.response?.data?.error || e.message))
+    alert('操作失败: ' + errMsg(e))
+  } finally {
+    actingId.value = null
   }
 }
 
@@ -508,5 +558,6 @@ function formatDate(date: string) {
 onMounted(() => {
   loadApps()
   loadCategories()
+  loadPendingTotal()
 })
 </script>

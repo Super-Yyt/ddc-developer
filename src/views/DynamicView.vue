@@ -3,6 +3,7 @@
     <div class="flex flex-col gap-2">
       <h1 class="text-3xl font-bold tracking-tight">Dynamic</h1>
       <p class="text-muted-foreground">动态内容管理模块</p>
+      <p v-if="loadError" class="text-sm text-destructive">{{ loadError }}</p>
     </div>
 
     <div class="grid gap-4 md:grid-cols-4">
@@ -98,9 +99,9 @@ import { useI18n } from 'vue-i18n'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Package, Tag, Download, HardDriveIcon, Loader2 } from 'lucide-vue-next'
-import { softwareApi, versionApi, storageApi } from '@/api/distribute'
+import { softwareApi, storageApi } from '@/api/distribute'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const loading = ref(true)
 const stats = ref({
   software_count: 0,
@@ -110,9 +111,11 @@ const stats = ref({
 })
 
 const recentVersions = ref<any[]>([])
+const loadError = ref('')
 
 async function loadStats() {
   loading.value = true
+  loadError.value = ''
   try {
     const [softwaresRes, storagesRes] = await Promise.all([
       softwareApi.list(),
@@ -125,23 +128,27 @@ async function loadStats() {
     stats.value.software_count = softwares.length
     stats.value.storage_count = storages.length
     
-    // 获取所有版本
+    // 获取所有版本：并发请求，避免 N 个软件串行阻塞首屏；单个失败不影响整体
     let allVersions: any[] = []
     let totalDownloads = 0
+    let failedCount = 0
     
-    for (const software of softwares) {
-      try {
-        const versionsRes = await softwareApi.versions(software.id)
-        const versions = versionsRes.data
-        allVersions = allVersions.concat(versions.map((v: any) => ({
-          ...v,
-          software_name: software.name,
-        })))
-        totalDownloads += versions.reduce((sum: number, v: any) => sum + (v.download_count || 0), 0)
-      } catch (e) {
-        // 忽略单个软件的错误
+    const versionsResults = await Promise.allSettled(softwares.map(s => softwareApi.versions(s.id)))
+    versionsResults.forEach((result, idx) => {
+      if (result.status === 'rejected') {
+        failedCount++
+        return
       }
-    }
+      const software = softwares[idx]
+      if (!software) return
+      const versions = result.value.data
+      allVersions = allVersions.concat(versions.map((v: any) => ({
+        ...v,
+        software_name: software.name,
+      })))
+      totalDownloads += versions.reduce((sum: number, v: any) => sum + (v.download_count || 0), 0)
+    })
+    if (failedCount > 0) loadError.value = `${failedCount} 个软件的版本加载失败，统计可能不完整`
     
     stats.value.version_count = allVersions.length
     stats.value.download_count = totalDownloads
@@ -150,6 +157,9 @@ async function loadStats() {
     recentVersions.value = allVersions
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
       .slice(0, 5)
+  } catch (e: any) {
+    const d = e.response?.data
+    loadError.value = '加载概览失败: ' + (d?.error || d?.detail || (d && typeof d === 'object' ? JSON.stringify(d) : e.message))
   } finally {
     loading.value = false
   }

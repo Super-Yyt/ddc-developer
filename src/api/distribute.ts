@@ -32,6 +32,9 @@ export interface Version {
   direct_download_url: string
   file_size: number
   file_hash?: string
+  /** 关联的存储后端 id；与 file_path 同时存在时下载地址由后端运行时签名，不持久化链接 */
+  storage?: string | null
+  file_path?: string
   target_os?: string
   target_arch?: string
   status: 'draft' | 'testing' | 'released' | 'deprecated'
@@ -50,6 +53,9 @@ export interface VersionAsset {
   download_url: string
   file_size: number
   file_hash?: string
+  /** 关联的存储后端 id；与 file_path 同时存在时下载地址由后端运行时签名，不持久化链接 */
+  storage?: string | null
+  file_path?: string
 }
 
 // 渠道
@@ -104,7 +110,7 @@ export interface StorageBackend {
   webdav_url?: string
   webdav_username?: string
   webdav_path_prefix?: string
-  default_link_type: 'direct' | 'proxy' | 'cdn'
+  default_link_type: 'direct' | 'proxy' | 'cdn' | 'unsigned'
   cdn_domain?: string
   cdn_path_prefix?: string
   has_credentials?: boolean
@@ -135,23 +141,23 @@ export interface SoftwareMember {
 // 软件 API
 export const softwareApi = {
   list: () => api.get<Software[]>('/distribute/softwares/'),
-  get: (id: string) => api.get<Software>(`/distribute/softwares/${id}/`),
+  get: (id: string) => api.get<Software>(`/distribute/softwares/${encodeURIComponent(id)}/`),
   create: (data: Partial<Software>) => api.post<Software>('/distribute/softwares/', data),
-  update: (id: string, data: Partial<Software>) => api.put<Software>(`/distribute/softwares/${id}/`, data),
-  delete: (id: string) => api.delete(`/distribute/softwares/${id}/`),
-  versions: (id: string) => api.get<Version[]>(`/distribute/softwares/${id}/versions/`),
-  channels: (id: string) => api.get<Channel[]>(`/distribute/softwares/${id}/channels/`),
-  resetToken: (id: string) => api.post<{ success: boolean; token: string; message: string }>(`/distribute/softwares/${id}/reset_token/`),
-  resetTelemetryToken: (id: string) => api.post<{ success: boolean; token: string; message: string }>(`/distribute/softwares/${id}/reset_telemetry_token/`),
-  resetAnnouncementToken: (id: string) => api.post<{ success: boolean; token: string; message: string }>(`/distribute/softwares/${id}/reset_announcement_token/`),
-  resetUpdateToken: (id: string) => api.post<{ success: boolean; token: string; message: string }>(`/distribute/softwares/${id}/reset_update_token/`),
+  update: (id: string, data: Partial<Software>) => api.put<Software>(`/distribute/softwares/${encodeURIComponent(id)}/`, data),
+  delete: (id: string) => api.delete(`/distribute/softwares/${encodeURIComponent(id)}/`),
+  versions: (id: string) => api.get<Version[]>(`/distribute/softwares/${encodeURIComponent(id)}/versions/`),
+  channels: (id: string) => api.get<Channel[]>(`/distribute/softwares/${encodeURIComponent(id)}/channels/`),
+  resetToken: (id: string) => api.post<{ success: boolean; token: string; message: string }>(`/distribute/softwares/${encodeURIComponent(id)}/reset_token/`),
+  resetTelemetryToken: (id: string) => api.post<{ success: boolean; token: string; message: string }>(`/distribute/softwares/${encodeURIComponent(id)}/reset_telemetry_token/`),
+  resetAnnouncementToken: (id: string) => api.post<{ success: boolean; token: string; message: string }>(`/distribute/softwares/${encodeURIComponent(id)}/reset_announcement_token/`),
+  resetUpdateToken: (id: string) => api.post<{ success: boolean; token: string; message: string }>(`/distribute/softwares/${encodeURIComponent(id)}/reset_update_token/`),
   
   // 成员管理
   members: {
-    list: (softwareId: string) => api.get<SoftwareMember[]>(`/distribute/softwares/${softwareId}/members/`),
-    add: (softwareId: string, data: { username: string; role: string }) => api.post<SoftwareMember>(`/distribute/softwares/${softwareId}/members/`, data),
-    update: (softwareId: string, memberId: string, data: { role: string; permissions?: MemberPermissions }) => api.patch<SoftwareMember>(`/distribute/softwares/${softwareId}/members/`, { member_id: memberId, ...data }),
-    remove: (softwareId: string, memberId: string) => api.delete(`/distribute/softwares/${softwareId}/members/`, { data: { member_id: memberId } }),
+    list: (softwareId: string) => api.get<SoftwareMember[]>(`/distribute/softwares/${encodeURIComponent(softwareId)}/members/`),
+    add: (softwareId: string, data: { username: string; role: string }) => api.post<SoftwareMember>(`/distribute/softwares/${encodeURIComponent(softwareId)}/members/`, data),
+    update: (softwareId: string, memberId: string, data: { role: string; permissions?: MemberPermissions }) => api.patch<SoftwareMember>(`/distribute/softwares/${encodeURIComponent(softwareId)}/members/`, { member_id: memberId, ...data }),
+    remove: (softwareId: string, memberId: string) => api.delete(`/distribute/softwares/${encodeURIComponent(softwareId)}/members/`, { data: { member_id: memberId } }),
   }
 }
 
@@ -161,56 +167,76 @@ export interface VersionCreateData extends Partial<Version> {
 }
 
 export const versionApi = {
-  list: (softwareId: string) => api.get<Version[]>(`/distribute/softwares/${softwareId}/versions/`),
-  get: (id: string) => api.get<Version>(`/distribute/versions/${id}/`),
+  list: (softwareId: string) => api.get<Version[]>(`/distribute/softwares/${encodeURIComponent(softwareId)}/versions/`),
+  get: (id: string) => api.get<Version>(`/distribute/versions/${encodeURIComponent(id)}/`),
   create: (data: VersionCreateData) => api.post<Version>('/distribute/versions/', data),
-  update: (id: string, data: VersionCreateData) => api.put<Version>(`/distribute/versions/${id}/`, data),
-  delete: (id: string) => api.delete(`/distribute/versions/${id}/`),
-  publish: (id: string) => api.post(`/distribute/versions/${id}/publish/`),
-  deprecate: (id: string) => api.post(`/distribute/versions/${id}/deprecate/`),
-  setGray: (id: string, data: { percentage: number }) => api.post(`/distribute/versions/${id}/set_gray/`, data),
+  update: (id: string, data: VersionCreateData) => api.put<Version>(`/distribute/versions/${encodeURIComponent(id)}/`, data),
+  delete: (id: string) => api.delete(`/distribute/versions/${encodeURIComponent(id)}/`),
+  publish: (id: string) => api.post(`/distribute/versions/${encodeURIComponent(id)}/publish/`),
+  deprecate: (id: string) => api.post(`/distribute/versions/${encodeURIComponent(id)}/deprecate/`),
+  setGray: (id: string, data: { percentage: number }) => api.post(`/distribute/versions/${encodeURIComponent(id)}/set_gray/`, data),
 }
 
 // 渠道 API
 export const channelApi = {
-  list: (softwareId: string) => api.get<Channel[]>(`/distribute/softwares/${softwareId}/channels/`),
-  get: (id: string) => api.get<Channel>(`/distribute/channels/${id}/`),
+  list: (softwareId: string) => api.get<Channel[]>(`/distribute/softwares/${encodeURIComponent(softwareId)}/channels/`),
+  get: (id: string) => api.get<Channel>(`/distribute/channels/${encodeURIComponent(id)}/`),
   create: (data: Partial<Channel>) => api.post<Channel>('/distribute/channels/', data),
-  update: (id: string, data: Partial<Channel>) => api.put<Channel>(`/distribute/channels/${id}/`, data),
-  delete: (id: string) => api.delete(`/distribute/channels/${id}/`),
-  testers: (id: string) => api.get<BetaTester[]>(`/distribute/channels/${id}/testers/`),
-  removeTester: (id: string, testerId: string) => api.delete(`/distribute/channels/${id}/testers/${testerId}/`),
-  invites: (id: string) => api.get<BetaInvite[]>(`/distribute/channels/${id}/invites/`),
-  invite: (id: string, data: { email: string; note?: string; max_uses?: number; expires_at?: string | null }) => api.post<BetaInvite>(`/distribute/channels/${id}/invites/`, data),
-  revokeInvite: (id: string, inviteId: string) => api.delete(`/distribute/channels/${id}/invites/${inviteId}/`),
+  update: (id: string, data: Partial<Channel>) => api.put<Channel>(`/distribute/channels/${encodeURIComponent(id)}/`, data),
+  delete: (id: string) => api.delete(`/distribute/channels/${encodeURIComponent(id)}/`),
+  testers: (id: string) => api.get<BetaTester[]>(`/distribute/channels/${encodeURIComponent(id)}/testers/`),
+  removeTester: (id: string, testerId: string) => api.delete(`/distribute/channels/${encodeURIComponent(id)}/testers/${encodeURIComponent(testerId)}/`),
+  invites: (id: string) => api.get<BetaInvite[]>(`/distribute/channels/${encodeURIComponent(id)}/invites/`),
+  invite: (id: string, data: { email: string; note?: string; max_uses?: number; expires_at?: string | null }) => api.post<BetaInvite>(`/distribute/channels/${encodeURIComponent(id)}/invites/`, data),
+  revokeInvite: (id: string, inviteId: string) => api.delete(`/distribute/channels/${encodeURIComponent(id)}/invites/${encodeURIComponent(inviteId)}/`),
   redeemInvite: (code: string) => api.post<BetaTester>('/distribute/beta/redeem/', { code }),
+}
+
+/** 私有存储：下载地址由平台在每次下载请求时现场签名，前端不持久化任何链接 */
+export function isRuntimeSignedStorage(storage: Pick<StorageBackend, 'storage_type' | 'default_link_type'> | null | undefined): boolean {
+  if (!storage || storage.storage_type === 'direct') return false
+  return storage.default_link_type === 'direct' || storage.default_link_type === 'proxy'
+}
+
+/** 存储链接类型的中文说明（用于表单提示） */
+export function linkTypeLabel(storage: Pick<StorageBackend, 'storage_type' | 'default_link_type'> | null | undefined): string {
+  if (!storage) return '未知链接类型'
+  if (storage.storage_type === 'direct') return '直接链接（永久）'
+  switch (storage.default_link_type) {
+    case 'unsigned': return '公开直链（永久）'
+    case 'cdn': return 'CDN 直链（永久）'
+    case 'proxy': return '平台代理 · 每次下载实时签名'
+    case 'direct': return '私有桶直链 · 每次下载实时签名'
+    default: return '未知链接类型'
+  }
 }
 
 // 存储 API
 export const storageApi = {
   list: () => api.get<StorageBackend[]>('/distribute/storages/'),
-  get: (id: string) => api.get<StorageBackend>(`/distribute/storages/${id}/`),
+  get: (id: string) => api.get<StorageBackend>(`/distribute/storages/${encodeURIComponent(id)}/`),
   create: (data: Partial<StorageBackend>) => api.post<StorageBackend>('/distribute/storages/', data),
-  update: (id: string, data: Partial<StorageBackend>) => api.put<StorageBackend>(`/distribute/storages/${id}/`, data),
-  delete: (id: string) => api.delete(`/distribute/storages/${id}/`),
-  test: (id: string) => api.post(`/distribute/storages/${id}/test_connection/`),
-  files: (id: string, prefix = '') => api.get(`/distribute/storages/${id}/files/`, { params: { prefix } }),
-  upload: (id: string, file: File, path = '', name = '', onProgress?: (progressEvent: any) => void) => {
+  update: (id: string, data: Partial<StorageBackend>) => api.put<StorageBackend>(`/distribute/storages/${encodeURIComponent(id)}/`, data),
+  delete: (id: string) => api.delete(`/distribute/storages/${encodeURIComponent(id)}/`),
+  test: (id: string) => api.post(`/distribute/storages/${encodeURIComponent(id)}/test_connection/`),
+  files: (id: string, prefix = '') => api.get(`/distribute/storages/${encodeURIComponent(id)}/files/`, { params: { prefix } }),
+  upload: (id: string, file: File, path = '', name = '', onProgress?: (progressEvent: any) => void, signal?: AbortSignal) => {
     const formData = new FormData()
     formData.append('file', file)
     formData.append('path', path)
     if (name) formData.append('name', name)
-    return api.post(`/distribute/storages/${id}/upload/`, formData, {
+    return api.post(`/distribute/storages/${encodeURIComponent(id)}/upload/`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 300000,
-      onUploadProgress: onProgress
+      onUploadProgress: onProgress,
+      signal
     })
   },
-  deleteFile: (id: string, key: string) => api.post(`/distribute/storages/${id}/delete_file/`, { key }),
-  createFolder: (id: string, path: string, name: string) => api.post(`/distribute/storages/${id}/create_folder/`, { path, name }),
-  rename: (id: string, oldKey: string, newName: string) => api.post(`/distribute/storages/${id}/rename/`, { old_key: oldKey, new_name: newName }),
+  deleteFile: (id: string, key: string) => api.post(`/distribute/storages/${encodeURIComponent(id)}/delete_file/`, { key }),
+  createFolder: (id: string, path: string, name: string) => api.post(`/distribute/storages/${encodeURIComponent(id)}/create_folder/`, { path, name }),
+  rename: (id: string, oldKey: string, newName: string) => api.post(`/distribute/storages/${encodeURIComponent(id)}/rename/`, { old_key: oldKey, new_name: newName }),
   generateUrl: (id: string, key: string, linkType?: string, expires = 3600) => 
-    api.get<{url: string, expires: number | null}>(`/distribute/storages/${id}/generate_url/`, { params: { key, link_type: linkType, expires } }),
+    api.get<{ url: string; expires: number | null; persistent: boolean; note?: string }>(`/distribute/storages/${encodeURIComponent(id)}/generate_url/`, { params: { key, link_type: linkType, expires } }),
 }
 
 // 检查更新 API（公开）
@@ -247,16 +273,16 @@ function betaStoreHeaders() {
 }
 
 export const betaStoreApi = {
-  requestCode: (email: string) => api.post('/distribute/beta-store/request-code/', { email }),
-  verifyCode: (email: string, code: string) => api.post<{ token: string; expires_at: string }>('/distribute/beta-store/verify-code/', { email, code }),
-  accessByInvite: (code: string) => api.post<{ token: string; expires_at: string }>('/distribute/beta-store/invite-access/', { code }),
+  requestCode: (email: string) => api.post('/distribute/beta-store/request-code/', { email }, { headers: { 'X-Skip-Auth-Refresh': 'true' } }),
+  verifyCode: (email: string, code: string) => api.post<{ token: string; expires_at: string }>('/distribute/beta-store/verify-code/', { email, code }, { headers: { 'X-Skip-Auth-Refresh': 'true' } }),
+  accessByInvite: (code: string) => api.post<{ token: string; expires_at: string }>('/distribute/beta-store/invite-access/', { code }, { headers: { 'X-Skip-Auth-Refresh': 'true' } }),
   list: () => api.get<BetaStoreChannel[]>('/distribute/beta-store/', { headers: betaStoreHeaders() }),
-  download: (versionId: string, asset?: string) => api.get<{ url: string; expires_in: number | null }>(`/distribute/beta-store/download/${versionId}/`, { headers: betaStoreHeaders(), params: asset ? { asset } : {} }),
+  download: (versionId: string, asset?: string) => api.get<{ url: string; expires_in: number | null }>(`/distribute/beta-store/download/${encodeURIComponent(versionId)}/`, { headers: betaStoreHeaders(), params: asset ? { asset } : {} }),
 }
 
 export const checkApi = {
   check: (slug: string, params: { version: string, os?: string, arch?: string, channel?: string, user_id?: string }) =>
-    api.get(`/distribute/check/${slug}/`, { params }),
+    api.get(`/distribute/check/${encodeURIComponent(slug)}/`, { params }),
 }
 
 // 下载加速规则：分发给用户的下载 URL 若以 match 开头，则把该前缀替换为 replacement（按顺序首个命中生效）
@@ -276,6 +302,6 @@ export const accelerateApi = {
   list: (softwareId: string) => api.get<AccelerateRule[]>('/distribute/accelerate-rules/', { params: { software: softwareId } }),
   create: (data: { software: string; match: string; replacement: string; priority?: number }) =>
     api.post<AccelerateRule>('/distribute/accelerate-rules/', data),
-  update: (id: string, data: Partial<AccelerateRule>) => api.patch<AccelerateRule>(`/distribute/accelerate-rules/${id}/`, data),
-  delete: (id: string) => api.delete(`/distribute/accelerate-rules/${id}/`),
+  update: (id: string, data: Partial<AccelerateRule>) => api.patch<AccelerateRule>(`/distribute/accelerate-rules/${encodeURIComponent(id)}/`, data),
+  delete: (id: string) => api.delete(`/distribute/accelerate-rules/${encodeURIComponent(id)}/`),
 }

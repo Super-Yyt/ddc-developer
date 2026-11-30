@@ -89,6 +89,11 @@
     "giteaBindFailed": "Gitea 绑定失败：{error}",
     "bindFailed": "绑定失败"
   },
+  "notFound": {
+    "title": "页面不存在",
+    "desc": "您访问的页面不存在或已被移动。",
+    "back": "返回首页"
+  },
   "beta": {
     "redeemTitle": "接受内测邀请",
     "redeemDescription": "确认后，你将加入该软件的内测通道。",

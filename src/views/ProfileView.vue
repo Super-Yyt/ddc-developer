@@ -139,7 +139,7 @@
       <CardHeader>
         <div class="flex items-center justify-between">
           <CardTitle>账号安全</CardTitle>
-          <Button variant="link" size="sm" class="h-auto p-0 text-primary" @click="goToAuthCenter">
+          <Button variant="link" size="sm" class="h-auto p-0 text-primary" :disabled="!authCenterUrl" @click="goToAuthCenter">
             <ExternalLink class="mr-1 h-3 w-3" />云认证账号管理
           </Button>
         </div>
@@ -187,6 +187,7 @@ import {
 } from 'lucide-vue-next'
 import { githubApi, type GitHubAccount } from '@/api/github'
 import { giteaApi, type GiteaAccount } from '@/api/gitea'
+import api from '@/api/client'
 
 const router = useRouter()
 const route = useRoute()
@@ -205,7 +206,15 @@ const giteaAccount = ref<GiteaAccount | null>(null)
 const giteaLinking = ref(false)
 const giteaUnlinking = ref(false)
 
+// 云认证中心（修改密码/邮箱）地址：从后端公开的 OIDC 配置派生，不再硬编码域名
+const authCenterUrl = ref('')
+
 onMounted(async () => {
+  // 公开接口，失败静默（按钮保持 disabled）
+  api.get<{ issuer?: string }>('/accounts/oidc/config/')
+    .then(res => { authCenterUrl.value = (res.data.issuer || '').replace(/\/+$/, '') + '/account/security' })
+    .catch(() => {})
+
   if (!authStore.user) await authStore.fetchUser()
   form.value = { nickname: authStore.user?.nickname || '', phone: authStore.user?.phone || '', bio: authStore.user?.bio || '' }
 
@@ -243,6 +252,8 @@ async function loadGithubAccount() {
   try {
     const res = await githubApi.getAccount()
     githubAccount.value = res.data
+  } catch (e: any) {
+    alert('加载 GitHub 绑定信息失败: ' + (e.response?.data?.error || e.response?.data?.detail || e.message))
   } finally {
     loadingGithub.value = false
   }
@@ -253,6 +264,8 @@ async function loadGiteaAccount() {
   try {
     const res = await giteaApi.getAccount()
     giteaAccount.value = res.data
+  } catch (e: any) {
+    alert('加载 Gitea 绑定信息失败: ' + (e.response?.data?.error || e.response?.data?.detail || e.message))
   } finally {
     loadingGitea.value = false
   }
@@ -316,10 +329,12 @@ async function handleSave() {
   catch (err) { alert('保存失败: ' + (err as Error).message) }
 }
 
-async function handleLogout() { await authStore.logout(); router.push('/login') }
+// logout() 内部已通过 location.href 跳转 SSO 退出页，这里不再做路由跳转
+async function handleLogout() { await authStore.logout() }
 
 function goToAuthCenter() {
-  window.open('https://auth.yun/account/security', '_blank')
+  if (!authCenterUrl.value) return
+  window.open(authCenterUrl.value, '_blank', 'noopener,noreferrer')
 }
 
 function formatDate(dateString?: string) {

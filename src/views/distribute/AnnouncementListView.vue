@@ -109,9 +109,11 @@
                       variant="ghost"
                       size="icon"
                       class="h-8 w-8 text-green-600 hover:text-green-700"
+                      :disabled="publishingId === announcement.id"
                       @click="publishAnnouncement(announcement.id)"
                     >
-                      <Send class="h-4 w-4" />
+                      <Loader2 v-if="publishingId === announcement.id" class="h-4 w-4 animate-spin" />
+                      <Send v-else class="h-4 w-4" />
                     </Button>
                     <Button
                       variant="ghost"
@@ -222,6 +224,11 @@
             </div>
           </div>
 
+          <!-- 筛选提示 -->
+          <p v-if="form.filter_type !== 'all'" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+            注意：服务端当前尚未按版本/渠道筛选投递，公告会推送给该软件的全部用户。
+          </p>
+
           <!-- 过期时间 -->
           <div class="space-y-2">
             <Label>过期时间（可选）</Label>
@@ -241,7 +248,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, watch } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -265,7 +272,10 @@ const loadingChannels = ref(false)
 const showFormDialog = ref(false)
 const editingAnnouncement = ref<Announcement | null>(null)
 const submitting = ref(false)
+const publishingId = ref<string | null>(null)
 const versionInput = ref('')
+let announcementsSeq = 0
+let channelsSeq = 0
 
 const form = reactive({
   announcement_type: 'update' as 'urgent' | 'update' | 'operation' | 'custom',
@@ -296,23 +306,36 @@ async function selectSoftware(id: string) {
 
 async function loadAnnouncements() {
   if (!selectedSoftwareId.value) return
+  // 请求序号：切换软件时只接受最后一次请求的响应
+  const seq = ++announcementsSeq
   loadingAnnouncements.value = true
   try {
     const res = await announcementApi.list(selectedSoftwareId.value)
+    if (seq !== announcementsSeq) return
     announcements.value = res.data
+  } catch (e: any) {
+    if (seq !== announcementsSeq) return
+    announcements.value = []
+    alert('加载公告失败: ' + errMsg(e, '未知错误'))
   } finally {
-    loadingAnnouncements.value = false
+    if (seq === announcementsSeq) loadingAnnouncements.value = false
   }
 }
 
 async function loadChannels() {
   if (!selectedSoftwareId.value) return
+  const seq = ++channelsSeq
   loadingChannels.value = true
   try {
     const res = await softwareApi.channels(selectedSoftwareId.value)
+    if (seq !== channelsSeq) return
     channels.value = res.data
+  } catch (e: any) {
+    if (seq !== channelsSeq) return
+    channels.value = []
+    alert('加载渠道失败: ' + errMsg(e, '未知错误'))
   } finally {
-    loadingChannels.value = false
+    if (seq === channelsSeq) loadingChannels.value = false
   }
 }
 
@@ -376,6 +399,14 @@ function toggleChannel(channelType: string) {
 
 async function saveAnnouncement() {
   if (!selectedSoftwareId.value) return
+  if (!form.title.trim() || !form.content.trim()) {
+    alert('请填写公告标题和内容')
+    return
+  }
+  if (form.filter_type === 'version' && form.filter_versions.length === 0) {
+    alert('请至少添加一个目标版本')
+    return
+  }
   submitting.value = true
   try {
     const data = {
@@ -395,25 +426,25 @@ async function saveAnnouncement() {
     }
     closeFormDialog()
     await loadAnnouncements()
+  } catch (e: any) {
+    alert('保存失败: ' + errMsg(e, '未知错误'))
   } finally {
     submitting.value = false
   }
 }
 
 async function publishAnnouncement(id: string) {
+  if (publishingId.value) return
   if (!confirm('确定要发布此公告吗？发布后将立即推送给目标用户。')) return
+  publishingId.value = id
   try {
-    const res = await announcementApi.publish(id)
-    // 直接更新本地数据，避免重新加载
-    const index = announcements.value.findIndex(a => a.id === id)
-    if (index > -1) {
-      announcements.value[index] = res.data
-    }
-    // 同时重新加载确保数据最新
+    await announcementApi.publish(id)
     await loadAnnouncements()
-  } catch (error) {
+  } catch (error: any) {
     console.error('发布失败:', error)
-    alert('发布失败，请重试')
+    alert('发布失败: ' + errMsg(error, '请重试'))
+  } finally {
+    publishingId.value = null
   }
 }
 
@@ -422,9 +453,22 @@ async function deleteAnnouncement(id: string) {
   try {
     await announcementApi.delete(id)
     await loadAnnouncements()
-  } catch (error) {
+  } catch (error: any) {
     console.error('删除失败:', error)
+    alert('删除失败: ' + errMsg(error, '未知错误'))
   }
+}
+
+// 统一错误文案：error || detail || (对象则 JSON.stringify) || e.message
+function errMsg(e: any, fallback: string) {
+  const d = e.response?.data
+  if (typeof d === 'string' && d) return d
+  if (d && typeof d === 'object') {
+    const msg = d.error || d.detail
+    if (msg) return typeof msg === 'string' ? msg : JSON.stringify(msg)
+    return JSON.stringify(d)
+  }
+  return e.message || fallback
 }
 
 function getTypeLabel(type: string): string {

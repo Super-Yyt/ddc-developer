@@ -89,6 +89,11 @@
     "giteaBindFailed": "Failed to connect Gitea: {error}",
     "bindFailed": "Connection failed"
   },
+  "notFound": {
+    "title": "Page not found",
+    "desc": "The page you are looking for does not exist or has been moved.",
+    "back": "Back to home"
+  },
   "beta": {
     "redeemTitle": "Accept Beta Invitation",
     "redeemDescription": "After confirmation, you will join this software's beta channel.",

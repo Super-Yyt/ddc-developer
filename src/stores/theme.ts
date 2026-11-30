@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 
 export type Theme = 'light' | 'dark' | 'system'
 
@@ -41,7 +41,7 @@ export const useThemeStore = defineStore('theme', () => {
     applyTheme(theme.value)
     
     // 监听系统主题变化
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (theme.value === 'system') {
         applyTheme('system')
       }

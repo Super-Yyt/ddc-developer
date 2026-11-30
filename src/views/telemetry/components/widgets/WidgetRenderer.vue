@@ -18,7 +18,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import type { TelemetryWidget } from '@/api/telemetryWidget'
 import { fetchWidgetData } from '@/api/telemetryWidget'
 import { runWidgetCode } from '../../utils/runWidgetCode'
@@ -35,26 +35,38 @@ const error = ref<string | null>(null)
 const result = ref<unknown>(null)
 const elapsedMs = ref<number | null>(null)
 
+// 请求序号 + 卸载标志：避免并发 run 时旧结果覆盖新结果，以及组件卸载后继续写状态
+let seq = 0
+let destroyed = false
+
 async function run() {
+  if (destroyed) return
+  const current = ++seq
   loading.value = true
   error.value = null
   const start = performance.now()
   try {
     const data = await fetchWidgetData(props.software, props.widget.data_config)
+    if (destroyed || current !== seq) return
     const runResult = await runWidgetCode(props.widget.js_code, data)
+    if (destroyed || current !== seq) return
     if (!runResult.ok) {
       error.value = runResult.error || '执行失败'
     } else {
       result.value = runResult.data
     }
   } catch (e: unknown) {
+    if (destroyed || current !== seq) return
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
-    elapsedMs.value = Math.round(performance.now() - start)
-    loading.value = false
+    if (!destroyed && current === seq) {
+      elapsedMs.value = Math.round(performance.now() - start)
+      loading.value = false
+    }
   }
 }
 
 onMounted(run)
 watch(() => props.refreshKey, () => run())
+onBeforeUnmount(() => { destroyed = true })
 </script>

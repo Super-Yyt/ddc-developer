@@ -7,7 +7,11 @@
       <span class="font-medium text-foreground">{{ software?.name }}</span>
     </div>
 
-    <div class="flex items-center justify-between">
+    <div v-if="loading" class="flex justify-center py-8">
+      <Loader2 class="h-8 w-8 animate-spin text-primary" />
+    </div>
+
+    <div v-show="!loading" class="flex items-center justify-between">
       <div class="flex items-center gap-4">
         <div class="h-16 w-16 rounded-xl bg-primary/10 flex items-center justify-center">
           <Box class="h-8 w-8 text-primary" />
@@ -31,7 +35,7 @@
     </div>
 
     <!-- 基本信息 -->
-    <Card>
+    <Card v-show="!loading">
       <CardHeader>
         <CardTitle>基本信息</CardTitle>
       </CardHeader>
@@ -69,12 +73,17 @@
                   <span class="text-sm font-medium">主访问令牌</span>
                   <Badge variant="outline" class="text-[10px]">通用</Badge>
                 </div>
-                <p class="font-mono text-xs bg-background px-2 py-1.5 rounded break-all mt-2">{{ software.token }}</p>
+                <p class="font-mono text-xs bg-background px-2 py-1.5 rounded break-all mt-2">{{ visibleTokens['main'] ? software.token : maskToken(software.token) }}</p>
                 <p class="text-xs text-muted-foreground mt-1">用于通用API访问认证</p>
               </div>
               <div class="flex items-center gap-1 flex-shrink-0">
+                <Button variant="ghost" size="icon" class="h-8 w-8" @click="toggleTokenVisibility('main')" :title="visibleTokens['main'] ? '隐藏' : '显示'">
+                  <EyeOff v-if="!visibleTokens['main']" class="h-4 w-4" />
+                  <Eye v-else class="h-4 w-4" />
+                </Button>
                 <Button variant="ghost" size="icon" class="h-8 w-8" @click="copyToClipboard(software.token, 'main')" title="复制">
-                  <Copy class="h-4 w-4" />
+                  <Check v-if="tokenCopied === 'main'" class="h-4 w-4 text-green-500" />
+                  <Copy v-else class="h-4 w-4" />
                 </Button>
                 <Button v-if="isAdmin" variant="ghost" size="icon" class="h-8 w-8 text-orange-600 hover:text-orange-700" @click="handleResetToken('main')" title="重置">
                   <RefreshCw class="h-4 w-4" />
@@ -92,12 +101,17 @@
                   <span class="text-sm font-medium">遥测数据令牌</span>
                   <Badge variant="outline" class="text-[10px]">遥测</Badge>
                 </div>
-                <p class="font-mono text-xs bg-background px-2 py-1.5 rounded break-all mt-2">{{ software.telemetry_token }}</p>
+                <p class="font-mono text-xs bg-background px-2 py-1.5 rounded break-all mt-2">{{ visibleTokens['telemetry'] ? software.telemetry_token : maskToken(software.telemetry_token) }}</p>
                 <p class="text-xs text-muted-foreground mt-1">客户端上报遥测、性能监控数据时使用</p>
               </div>
               <div class="flex items-center gap-1 flex-shrink-0">
+                <Button variant="ghost" size="icon" class="h-8 w-8" @click="toggleTokenVisibility('telemetry')" :title="visibleTokens['telemetry'] ? '隐藏' : '显示'">
+                  <EyeOff v-if="!visibleTokens['telemetry']" class="h-4 w-4" />
+                  <Eye v-else class="h-4 w-4" />
+                </Button>
                 <Button variant="ghost" size="icon" class="h-8 w-8" @click="copyToClipboard(software.telemetry_token, 'telemetry')" title="复制">
-                  <Copy class="h-4 w-4" />
+                  <Check v-if="tokenCopied === 'telemetry'" class="h-4 w-4 text-green-500" />
+                  <Copy v-else class="h-4 w-4" />
                 </Button>
                 <Button v-if="isAdmin" variant="ghost" size="icon" class="h-8 w-8 text-orange-600 hover:text-orange-700" @click="handleResetToken('telemetry')" title="重置">
                   <RefreshCw class="h-4 w-4" />
@@ -115,12 +129,17 @@
                   <span class="text-sm font-medium">公告令牌</span>
                   <Badge variant="outline" class="text-[10px]">公告</Badge>
                 </div>
-                <p class="font-mono text-xs bg-background px-2 py-1.5 rounded break-all mt-2">{{ software.announcement_token }}</p>
+                <p class="font-mono text-xs bg-background px-2 py-1.5 rounded break-all mt-2">{{ visibleTokens['announcement'] ? software.announcement_token : maskToken(software.announcement_token) }}</p>
                 <p class="text-xs text-muted-foreground mt-1">客户端订阅公告推送、获取公告列表时使用</p>
               </div>
               <div class="flex items-center gap-1 flex-shrink-0">
+                <Button variant="ghost" size="icon" class="h-8 w-8" @click="toggleTokenVisibility('announcement')" :title="visibleTokens['announcement'] ? '隐藏' : '显示'">
+                  <EyeOff v-if="!visibleTokens['announcement']" class="h-4 w-4" />
+                  <Eye v-else class="h-4 w-4" />
+                </Button>
                 <Button variant="ghost" size="icon" class="h-8 w-8" @click="copyToClipboard(software.announcement_token, 'announcement')" title="复制">
-                  <Copy class="h-4 w-4" />
+                  <Check v-if="tokenCopied === 'announcement'" class="h-4 w-4 text-green-500" />
+                  <Copy v-else class="h-4 w-4" />
                 </Button>
                 <Button v-if="isAdmin" variant="ghost" size="icon" class="h-8 w-8 text-orange-600 hover:text-orange-700" @click="handleResetToken('announcement')" title="重置">
                   <RefreshCw class="h-4 w-4" />
@@ -138,12 +157,17 @@
                   <span class="text-sm font-medium">更新检查令牌</span>
                   <Badge variant="outline" class="text-[10px]">更新</Badge>
                 </div>
-                <p class="font-mono text-xs bg-background px-2 py-1.5 rounded break-all mt-2">{{ software.update_token }}</p>
+                <p class="font-mono text-xs bg-background px-2 py-1.5 rounded break-all mt-2">{{ visibleTokens['update'] ? software.update_token : maskToken(software.update_token) }}</p>
                 <p class="text-xs text-muted-foreground mt-1">客户端检查更新、下载新版本时使用</p>
               </div>
               <div class="flex items-center gap-1 flex-shrink-0">
+                <Button variant="ghost" size="icon" class="h-8 w-8" @click="toggleTokenVisibility('update')" :title="visibleTokens['update'] ? '隐藏' : '显示'">
+                  <EyeOff v-if="!visibleTokens['update']" class="h-4 w-4" />
+                  <Eye v-else class="h-4 w-4" />
+                </Button>
                 <Button variant="ghost" size="icon" class="h-8 w-8" @click="copyToClipboard(software.update_token, 'update')" title="复制">
-                  <Copy class="h-4 w-4" />
+                  <Check v-if="tokenCopied === 'update'" class="h-4 w-4 text-green-500" />
+                  <Copy v-else class="h-4 w-4" />
                 </Button>
                 <Button v-if="isAdmin" variant="ghost" size="icon" class="h-8 w-8 text-orange-600 hover:text-orange-700" @click="handleResetToken('update')" title="重置">
                   <RefreshCw class="h-4 w-4" />
@@ -161,7 +185,7 @@
     </Card>
 
     <!-- 渠道管理 (现有的) -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <div v-show="!loading" class="grid grid-cols-1 md:grid-cols-2 gap-6">
       <!-- 渠道管理 -->
       <Card>
         <CardHeader class="flex flex-row items-center justify-between">
@@ -274,7 +298,7 @@
     </div>
 
     <!-- 客户端检查更新 API -->
-    <Card>
+    <Card v-show="!loading">
       <CardHeader>
         <CardTitle>客户端 API</CardTitle>
         <CardDescription>在客户端使用以下接口检查更新</CardDescription>
@@ -284,7 +308,7 @@
           <div>
             <p class="text-sm text-muted-foreground mb-2">检查更新接口</p>
             <code class="block p-3 bg-muted rounded-lg text-sm">
-              GET https://dev-api.dy.ci/api/distribute/check/{{ software?.slug }}/?version=1.0.0&os=win10&arch=x64&channel=stable&user_id=xxx
+              GET {{ apiBase }}/distribute/check/{{ software?.slug }}/?version=1.0.0&os=win10&arch=x64&channel=stable&user_id=xxx
             </code>
           </div>
           <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
@@ -497,7 +521,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, reactive, computed } from 'vue'
+import { ref, onMounted, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -517,13 +541,15 @@ import { softwareApi, channelApi, type Software, type Channel, type SoftwareMemb
 import { 
   Box, Edit, GitBranch, Plus, ChevronRight, Layers, 
   Trash2, Loader2, Copy, UserPlus, Users, User, LogOut, RefreshCw,
-  Key, Activity, Megaphone, Download, Shield, Mail
+  Key, Activity, Megaphone, Download, Shield, Mail, Eye, EyeOff, Check
 } from 'lucide-vue-next'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const softwareId = route.params.id as string
+const softwareId = computed(() => route.params.id as string)
+// 对外展示的客户端 API 基地址：优先环境变量，否则同源 /api
+const apiBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api').replace(/\/+$/, '')
 
 type SoftwareDetail = Software & { owner: number }
 type MemberRole = SoftwareMember['role'] | 'custom'
@@ -543,6 +569,14 @@ const showChannelDialog = ref(false)
 const editingChannel = ref<Channel | null>(null)
 const channelSubmitting = ref(false)
 const tokenCopied = ref<string | null>(null)
+// 令牌默认遮罩，仅显示末 4 位；按类型记录已切换为明文的令牌
+const visibleTokens = ref<Record<string, boolean>>({})
+function maskToken(token: string) {
+  return '••••••' + token.slice(-4)
+}
+function toggleTokenVisibility(type: string) {
+  visibleTokens.value[type] = !visibleTokens.value[type]
+}
 
 const currentUser = computed(() => authStore.user?.username)
 const currentUserRole = computed(() => {
@@ -614,9 +648,9 @@ async function loadData() {
   loading.value = true
   try {
     const [softwareRes, channelsRes, membersRes] = await Promise.all([
-      softwareApi.get(softwareId),
-      softwareApi.channels(softwareId),
-      softwareApi.members.list(softwareId),
+      softwareApi.get(softwareId.value),
+      softwareApi.channels(softwareId.value),
+      softwareApi.members.list(softwareId.value),
     ])
     software.value = softwareRes.data as SoftwareDetail
     channels.value = channelsRes.data
@@ -631,6 +665,9 @@ async function loadData() {
     editForm.slug = softwareRes.data.slug
     editForm.description = softwareRes.data.description || ''
     editForm.platforms = [...softwareRes.data.platforms]
+  } catch (error: any) {
+    console.error('加载软件详情失败:', error)
+    alert('加载数据失败: ' + errMsg(error, '未知错误'))
   } finally {
     loading.value = false
   }
@@ -657,10 +694,10 @@ async function handleRemoveMember(member: SoftwareMemberDetail) {
   if (!confirm(confirmMsg)) return
   
   try {
-    await softwareApi.members.remove(softwareId, member.id)
+    await softwareApi.members.remove(softwareId.value, member.id)
     if (isSelf) {
       // 如果是主动离开，重定向回列表页
-      router.push('/distribute/softwares')
+      router.push({ name: 'softwares' })
     } else {
       await loadData()
     }
@@ -695,16 +732,16 @@ async function handleResetToken(type: string) {
     let res
     switch (type) {
       case 'main':
-        res = await softwareApi.resetToken(softwareId)
+        res = await softwareApi.resetToken(softwareId.value)
         break
       case 'telemetry':
-        res = await softwareApi.resetTelemetryToken(softwareId)
+        res = await softwareApi.resetTelemetryToken(softwareId.value)
         break
       case 'announcement':
-        res = await softwareApi.resetAnnouncementToken(softwareId)
+        res = await softwareApi.resetAnnouncementToken(softwareId.value)
         break
       case 'update':
-        res = await softwareApi.resetUpdateToken(softwareId)
+        res = await softwareApi.resetUpdateToken(softwareId.value)
         break
       default:
         throw new Error('未知的令牌类型')
@@ -728,7 +765,7 @@ async function handleDeleteSoftware() {
   }
   
   try {
-    await softwareApi.delete(softwareId)
+    await softwareApi.delete(softwareId.value)
     router.push('/dashboard/distribute/softwares')
   } catch (error: any) {
     alert(error.response?.data?.detail || '删除失败')
@@ -739,7 +776,7 @@ async function addMember() {
   if (!memberForm.username) return
   memberSubmitting.value = true
   try {
-    await softwareApi.members.add(softwareId, memberForm)
+    await softwareApi.members.add(softwareId.value, memberForm)
     await loadData()
     showAddMemberDialog.value = false
     memberForm.username = ''
@@ -785,7 +822,7 @@ async function saveMember() {
   if (editingMember.value) {
     memberSubmitting.value = true
     try {
-      await softwareApi.members.update(softwareId, editingMember.value.id, {
+      await softwareApi.members.update(softwareId.value, editingMember.value.id, {
         role: memberForm.role,
         permissions: memberForm.permissions,
       })
@@ -813,9 +850,11 @@ function togglePlatform(platform: string) {
 async function saveSoftware() {
   submitting.value = true
   try {
-    await softwareApi.update(softwareId, editForm)
+    await softwareApi.update(softwareId.value, editForm)
     await loadData()
     showEditDialog.value = false
+  } catch (error: any) {
+    alert('保存失败: ' + errMsg(error, '未知错误'))
   } finally {
     submitting.value = false
   }
@@ -850,7 +889,7 @@ async function saveChannel() {
   try {
     const data = {
       ...channelForm,
-      software: softwareId,
+      software: softwareId.value,
     }
     if (editingChannel.value) {
       await channelApi.update(editingChannel.value.id, data)
@@ -859,6 +898,8 @@ async function saveChannel() {
     }
     closeChannelDialog()
     await loadData()
+  } catch (error: any) {
+    alert('保存渠道失败: ' + errMsg(error, '未知错误'))
   } finally {
     channelSubmitting.value = false
   }
@@ -866,18 +907,27 @@ async function saveChannel() {
 
 async function deleteChannel(id: string) {
   if (!confirm('确定要删除这个渠道吗？')) return
-  await channelApi.delete(id)
-  await loadData()
+  try {
+    await channelApi.delete(id)
+    await loadData()
+  } catch (error: any) {
+    alert('删除渠道失败: ' + errMsg(error, '未知错误'))
+  }
 }
 
 async function loadBetaData() {
   if (!selectedBetaChannel.value) return
-  const [testersRes, invitesRes] = await Promise.all([
-    channelApi.testers(selectedBetaChannel.value.id),
-    channelApi.invites(selectedBetaChannel.value.id),
-  ])
-  betaTesters.value = testersRes.data
-  betaInvites.value = invitesRes.data
+  try {
+    const [testersRes, invitesRes] = await Promise.all([
+      channelApi.testers(selectedBetaChannel.value.id),
+      channelApi.invites(selectedBetaChannel.value.id),
+    ])
+    betaTesters.value = testersRes.data
+    betaInvites.value = invitesRes.data
+  } catch (error: any) {
+    console.error('加载内测数据失败:', error)
+    alert('加载内测数据失败: ' + errMsg(error, '未知错误'))
+  }
 }
 
 async function openBetaDialog(channel: Channel) {
@@ -908,15 +958,23 @@ async function sendBetaInvite() {
 
 async function removeBetaTester(testerId: string) {
   if (!selectedBetaChannel.value || !confirm('确定移除该测试者吗？')) return
-  await channelApi.removeTester(selectedBetaChannel.value.id, testerId)
-  await loadBetaData()
-  await loadData()
+  try {
+    await channelApi.removeTester(selectedBetaChannel.value.id, testerId)
+    await loadBetaData()
+    await loadData()
+  } catch (error: any) {
+    alert('移除测试者失败: ' + errMsg(error, '未知错误'))
+  }
 }
 
 async function revokeBetaInvite(inviteId: string) {
   if (!selectedBetaChannel.value) return
-  await channelApi.revokeInvite(selectedBetaChannel.value.id, inviteId)
-  await loadBetaData()
+  try {
+    await channelApi.revokeInvite(selectedBetaChannel.value.id, inviteId)
+    await loadBetaData()
+  } catch (error: any) {
+    alert('撤销邀请失败: ' + errMsg(error, '未知错误'))
+  }
 }
 
 function getChannelTypeName(type: string) {
@@ -954,5 +1012,17 @@ function formatDate(date?: string) {
   return new Date(date).toLocaleDateString('zh-CN')
 }
 
+// 统一提取后端错误文案：error → detail → 整个对象 JSON → e.message
+function errMsg(e: any, fallback: string) {
+  const d = e?.response?.data
+  if (d && typeof d === 'object') {
+    const msg = d.error || d.detail
+    if (typeof msg === 'string' && msg) return msg
+    return JSON.stringify(d)
+  }
+  return d || e?.message || fallback
+}
+
+watch(softwareId, () => loadData())
 onMounted(loadData)
 </script>

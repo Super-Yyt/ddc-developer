@@ -2,6 +2,7 @@
   <div class="space-y-6">
     <div><h1 class="text-3xl font-bold tracking-tight">管理概览</h1><p class="text-muted-foreground">平台运行状态、审核队列和最近活动</p></div>
     <div v-if="loading" class="flex justify-center py-20"><Loader2 class="h-8 w-8 animate-spin text-primary" /></div>
+    <Card v-else-if="error"><CardContent class="flex flex-col items-center gap-3 py-10 text-center"><p class="text-sm text-destructive">{{ error }}</p><Button variant="outline" size="sm" @click="load">重试</Button></CardContent></Card>
     <template v-else>
       <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card v-for="card in cards" :key="card.label"><CardHeader class="flex flex-row items-center justify-between pb-2"><CardTitle class="text-sm font-medium text-muted-foreground">{{ card.label }}</CardTitle><component :is="card.icon" class="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p class="text-3xl font-bold">{{ card.value }}</p><p class="mt-1 text-xs text-muted-foreground">{{ card.note }}</p></CardContent></Card>
@@ -27,6 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Boxes, Download, Gamepad2, Loader2, PackageCheck, Users, Workflow, Zap } from 'lucide-vue-next'
 
 const loading = ref(true)
+const error = ref('')
 const data = ref<any>({ stats: {}, daily_users: [], daily_downloads: [], recent_users: [], recent_softwares: [], queue: { store_apps: [], games: [] } })
 const cards = computed(() => [
   { label: '用户总数', value: data.value.stats.users || 0, note: `${data.value.stats.active_users || 0} 个活跃账号`, icon: Users },
@@ -40,5 +42,20 @@ const cards = computed(() => [
 ])
 const maxUsers = computed(() => Math.max(1, ...data.value.daily_users.map((item: any) => item.count)))
 function barWidth(value: number, max: number) { return Math.max(value ? 6 : 0, value / max * 100) }
-onMounted(async () => { try { data.value = (await adminApi.overview()).data } finally { loading.value = false } })
+function errorText(e: any, fallback = '操作失败'): string {
+  const d = e?.response?.data
+  if (d?.error) return String(d.error)
+  if (d?.detail) return typeof d.detail === 'object' ? JSON.stringify(d.detail) : String(d.detail)
+  if (d && typeof d === 'object') return JSON.stringify(d)
+  if (typeof d === 'string' && d) return d
+  return e?.message || fallback
+}
+async function load() {
+  loading.value = true
+  error.value = ''
+  try { data.value = (await adminApi.overview()).data }
+  catch (e: any) { error.value = errorText(e, '加载失败') }
+  finally { loading.value = false }
+}
+onMounted(load)
 </script>

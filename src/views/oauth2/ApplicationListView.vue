@@ -77,7 +77,7 @@
             <pre class="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-all text-xs text-muted-foreground">{{ formatRemoteData(application.remote_data) }}</pre>
           </details>
           <div class="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" size="sm" @click="refreshApplication(application)"><RefreshCw class="mr-2 h-4 w-4" />刷新</Button>
+            <Button variant="outline" size="sm" :disabled="refreshingId === application.app_id" @click="refreshApplication(application)"><RefreshCw :class="['mr-2 h-4 w-4', refreshingId === application.app_id && 'animate-spin']" />刷新</Button>
             <Button variant="outline" size="sm" @click="openUsers(application)"><Users class="mr-2 h-4 w-4" />用户</Button>
             <Button variant="outline" size="sm" @click="openEditDialog(application)"><Edit class="mr-2 h-4 w-4" />编辑</Button>
             <Button variant="ghost" size="sm" class="text-destructive" @click="remove(application)"><Trash2 class="mr-2 h-4 w-4" />删除</Button>
@@ -157,7 +157,7 @@
       <DialogContent class="max-h-[90vh] overflow-y-auto sm:max-w-[760px]">
         <DialogHeader>
           <DialogTitle>{{ selected?.name }} 的应用密钥</DialogTitle>
-          <DialogDescription>密钥值仅在此窗口临时显示，不会保存到开发者平台数据库</DialogDescription>
+          <DialogDescription>密钥由 Logto 托管，可在此随时查看与管理，请妥善保管</DialogDescription>
         </DialogHeader>
         <div class="grid gap-3 sm:grid-cols-3">
           <Input v-model="newSecretName" placeholder="密钥名称" />
@@ -217,6 +217,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -227,7 +228,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { oauth2Api, type LogtoApplication, type LogtoApplicationInput, type LogtoApplicationSecret, type LogtoApplicationUser } from '@/api/oauth2'
 import { Copy, Edit, Eye, EyeOff, KeyRound, Loader2, Plus, RefreshCw, Trash2, User, Users } from 'lucide-vue-next'
 
+const { locale } = useI18n()
 const applications = ref<LogtoApplication[]>([])
+const refreshingId = ref('')
 const secrets = ref<LogtoApplicationSecret[]>([])
 const secretsOpen = ref(false)
 const secretsLoading = ref(false)
@@ -382,11 +385,12 @@ function toggleSecretName(name: string) {
 }
 
 async function refreshApplication(application: LogtoApplication) {
+  refreshingId.value = application.app_id
   try {
     const refreshed = (await oauth2Api.refresh(application.app_id)).data
     const index = applications.value.findIndex(item => item.app_id === application.app_id)
     if (index >= 0) applications.value[index] = refreshed
-  } catch (error: any) { alert(error.response?.data?.detail || '刷新失败') }
+  } catch (error: any) { alert(error.response?.data?.detail || '刷新失败') } finally { refreshingId.value = '' }
 }
 
 async function remove(application: LogtoApplication) {
@@ -426,10 +430,29 @@ function endpointRows(application: LogtoApplication) {
 }
 
 function typeName(type: string) { return ({ Native: '原生应用', SPA: '单页应用', Traditional: '传统 Web' } as Record<string, string>)[type] || type }
-function formatDate(value: string) { return new Date(value).toLocaleString('zh-CN') }
-function formatTimestamp(value: number) { return new Date(value).toLocaleString('zh-CN') }
+function formatDate(value: string) { return new Date(value).toLocaleString(locale.value) }
+function formatTimestamp(value: number) { return new Date(value).toLocaleString(locale.value) }
 function formatRemoteData(value: Record<string, unknown>) { return JSON.stringify(value || {}, null, 2) }
-async function copy(value: string) { await navigator.clipboard.writeText(value) }
+async function copy(value: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+  } catch {
+    // 非安全上下文或权限被拒时降级为 execCommand
+    try {
+      const textarea = document.createElement('textarea')
+      textarea.value = value
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(textarea)
+      if (!ok) alert('复制失败')
+    } catch {
+      alert('复制失败')
+    }
+  }
+}
 
 onMounted(load)
 </script>

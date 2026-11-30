@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
     <div class="flex items-center gap-4">
-      <Button variant="ghost" size="icon" @click="router.push({ name: 'osgames-list' })">
+      <Button variant="ghost" size="icon" @click="router.push({ name: 'osgames-games' })">
         <ArrowLeft class="h-5 w-5" />
       </Button>
       <div>
@@ -14,6 +14,16 @@
     <div v-if="pageLoading" class="flex justify-center py-12">
       <Loader2 class="h-8 w-8 animate-spin" />
     </div>
+
+    <!-- 加载失败：不渲染表单，避免用空表单覆盖已有数据 -->
+    <Card v-else-if="loadError">
+      <CardContent class="p-6 text-center space-y-4">
+        <p class="text-destructive">加载游戏数据失败: {{ loadError }}</p>
+        <Button variant="outline" @click="router.push({ name: 'osgames-games' })">
+          <ArrowLeft class="mr-2 h-4 w-4" />返回
+        </Button>
+      </CardContent>
+    </Card>
 
     <template v-else>
       <Card>
@@ -106,8 +116,8 @@
               <div class="space-y-2">
                 <Label>截图 URL</Label>
                 <div class="space-y-2">
-                  <div v-for="(url, idx) in screenshots" :key="idx" class="flex gap-2">
-                    <Input v-model="screenshots[idx]" :placeholder="`截图 ${idx + 1} URL`" />
+                  <div v-for="(s, idx) in screenshots" :key="idx" class="flex gap-2">
+                    <Input v-model="s.image_url" :placeholder="`截图 ${idx + 1} URL`" />
                     <Button variant="ghost" size="icon" class="h-10 w-10 flex-shrink-0 text-destructive" @click="removeScreenshot(idx)">
                       <X class="h-4 w-4" />
                     </Button>
@@ -169,7 +179,11 @@
                     {{ repo.full_name }} {{ repo.private ? '(私有)' : '' }}
                   </option>
                 </select>
-                <p v-if="giteaRepos.length === 0 && !loadingGiteaRepos" class="text-sm text-muted-foreground">
+                <p v-if="giteaReposError" class="text-sm text-destructive">
+                  {{ giteaReposError }}
+                  <router-link to="/profile" class="underline ml-1">前往个人中心检查 Gitea 绑定</router-link>
+                </p>
+                <p v-else-if="giteaRepos.length === 0 && !loadingGiteaRepos" class="text-sm text-muted-foreground">
                   未找到 Gitea 仓库，请先在个人中心绑定 Gitea 账号
                 </p>
               </div>
@@ -230,7 +244,7 @@
 
       <!-- 操作按钮 -->
       <div class="flex gap-4 justify-end">
-        <Button variant="outline" @click="router.push({ name: 'osgames-list' })">取消</Button>
+        <Button variant="outline" @click="router.push({ name: 'osgames-games' })">取消</Button>
         <Button :disabled="submitting" @click="submitForm">
           <Loader2 v-if="submitting" class="mr-2 h-4 w-4 animate-spin" />
           <Save v-else class="mr-2 h-4 w-4" />
@@ -250,25 +264,27 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { ArrowLeft, Loader2, Plus, X, Save, Github, GitBranch } from 'lucide-vue-next'
-import { osgamesApi, type OSGamesGame, type OSGamesCategory } from '@/api/osgames'
+import { ArrowLeft, Loader2, Plus, X, Save, Github } from 'lucide-vue-next'
+import { osgamesApi, type OSGamesCategory } from '@/api/osgames'
 import { softwareApi, type Software } from '@/api/distribute'
 import { giteaApi, type GiteaRepo } from '@/api/gitea'
-import { githubApi } from '@/api/github'
+import { githubApi, type GitHubRepo } from '@/api/github'
 
 const router = useRouter()
 const route = useRoute()
 const pageLoading = ref(false)
+const loadError = ref('')
 const submitting = ref(false)
 const categories = ref<OSGamesCategory[]>([])
 const softwares = ref<Software[]>([])
 const tagsText = ref('')
-const screenshots = ref<string[]>([])
+const screenshots = ref<Array<{ id?: string; image_url: string; video_url: string; sort_order: number }>>([])
 
 // 仓库相关
 const repoSource = ref<'none' | 'gitea' | 'github' | 'software'>('none')
 const giteaRepos = ref<GiteaRepo[]>([])
-const githubRepos = ref<{id: number; name: string; full_name: string; html_url: string; private: boolean}[]>([])
+const giteaReposError = ref('')
+const githubRepos = ref<GitHubRepo[]>([])
 const githubReposError = ref('')
 const loadingGiteaRepos = ref(false)
 const loadingGithubRepos = ref(false)
@@ -311,7 +327,7 @@ function togglePlatform(p: string) {
 }
 
 function addScreenshot() {
-  screenshots.value.push('')
+  screenshots.value.push({ image_url: '', video_url: '', sort_order: screenshots.value.length })
 }
 
 function removeScreenshot(idx: number) {
@@ -324,22 +340,6 @@ function addCustomLink() {
 
 function removeCustomLink(idx: number) {
   form.value.custom_links.splice(idx, 1)
-}
-
-function resetForm() {
-  form.value = {
-    name: '', subtitle: '', short_description: '', description: '',
-    category: '', tags: [], platforms: [], price_type: 'free',
-    price: 0, donation_url: '', icon_url: '', cover_url: '',
-    website_url: '', source_url: '',
-    gitea_repo: '', gitea_repo_full_name: '', gitea_repo_url: '', gitea_repo_id: '',
-    github_repo: '', github_repo_full_name: '', github_repo_url: '', github_repo_id: '',
-    distribute_software: '',
-    custom_links: [],
-  }
-  tagsText.value = ''
-  screenshots.value = []
-  repoSource.value = 'none'
 }
 
 // 监听仓库来源变化
@@ -366,16 +366,16 @@ function onRepoSourceChange(source: 'none' | 'gitea' | 'github' | 'software') {
 
 async function loadGiteaRepos() {
   loadingGiteaRepos.value = true
+  giteaReposError.value = ''
   try {
     const res = await giteaApi.getRepos()
     giteaRepos.value = res.data || []
   } catch (e: any) {
-    // 未绑定 Gitea 时静默失败，不弹出错误
-    if (e.response?.status === 400) {
-      giteaRepos.value = []
-    } else {
-      console.error('获取 Gitea 仓库列表失败:', e.response?.data?.error || e.message)
-      giteaRepos.value = []
+    giteaRepos.value = []
+    // 未绑定 Gitea（400）时静默失败；其它错误（授权失效 / 服务异常等）显示后端返回的可读信息
+    if (e.response?.status !== 400) {
+      giteaReposError.value = e.response?.data?.error || '获取 Gitea 仓库列表失败'
+      console.error('获取 Gitea 仓库列表失败:', giteaReposError.value)
     }
   } finally {
     loadingGiteaRepos.value = false
@@ -463,7 +463,7 @@ async function loadGameData() {
       custom_links: game.custom_links || [],
     }
     tagsText.value = (game.tags || []).join(', ')
-    screenshots.value = (game.screenshots || []).map(s => s.image_url)
+    screenshots.value = (game.screenshots || []).map(s => ({ id: s.id, image_url: s.image_url || '', video_url: s.video_url || '', sort_order: s.sort_order || 0 }))
 
     // 设置仓库来源
     if (game.gitea_repo) {
@@ -478,10 +478,28 @@ async function loadGameData() {
       repoSource.value = 'none'
     }
   } catch (e: any) {
-    alert('加载游戏数据失败: ' + (e.response?.data?.error || e.message))
+    const d = e.response?.data
+    loadError.value = d?.error || d?.detail || (typeof d === 'object' && d !== null ? JSON.stringify(d) : d) || e.message
+    alert('加载游戏数据失败: ' + loadError.value)
   } finally {
     pageLoading.value = false
   }
+}
+
+// 校验所有链接必须以 http:// 或 https:// 开头，返回不合法的字段名列表
+function validateUrls(): string[] {
+  const bad: string[] = []
+  const check = (label: string, url: string) => {
+    if (url && !/^https?:\/\//i.test(url)) bad.push(label)
+  }
+  check('图标 URL', form.value.icon_url)
+  check('封面 URL', form.value.cover_url)
+  check('官网 URL', form.value.website_url)
+  check('源码 URL', form.value.source_url)
+  check('捐赠链接', form.value.donation_url)
+  screenshots.value.forEach((s, i) => check(`截图 ${i + 1}`, s.image_url))
+  form.value.custom_links.forEach((l, i) => check(`自定义链接 ${i + 1}`, l.url))
+  return bad
 }
 
 async function submitForm() {
@@ -489,12 +507,18 @@ async function submitForm() {
     alert('请填写游戏名称和简短描述')
     return
   }
+  const badUrls = validateUrls()
+  if (badUrls.length) {
+    alert('以下链接必须以 http:// 或 https:// 开头: ' + badUrls.join('、'))
+    return
+  }
   submitting.value = true
   try {
     const data = {
       ...form.value,
       tags: tagsText.value ? tagsText.value.split(',').map(t => t.trim()).filter(Boolean) : [],
-      screenshots: screenshots.value.filter(Boolean).map(url => ({ image_url: url })),
+      custom_links: form.value.custom_links.filter(l => l.label.trim() || l.url.trim()),
+      screenshots: screenshots.value.filter(s => s.image_url).map(s => ({ image_url: s.image_url, video_url: s.video_url || '', sort_order: s.sort_order || 0 })),
     }
     if (isEdit.value) {
       await osgamesApi.update(route.params.id as string, data)

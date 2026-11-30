@@ -46,7 +46,7 @@ export async function fetchWidgetData(
     return resp.data
   }
   if (config.source === 'series') {
-    const resp = await client.get('/telemetry/data/metrics-series/', params)
+    const resp = await client.get('/telemetry/data/metrics-series/', { params })
     return resp.data
   }
   // 原始数据列表（分页，取第一页 results）

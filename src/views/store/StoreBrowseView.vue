@@ -11,11 +11,11 @@
         <Search class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <Input v-model="searchQuery" placeholder="搜索应用..." class="pl-9" @input="debouncedSearch" />
       </div>
-      <select v-model="selectedCategory" @change="loadApps" class="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm">
+      <select v-model="selectedCategory" @change="resetAndLoad()" class="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm">
         <option value="">全部分类</option>
         <option v-for="cat in categories" :key="cat.slug" :value="cat.slug">{{ cat.name }} ({{ cat.app_count }})</option>
       </select>
-      <select v-model="selectedPlatform" @change="loadApps" class="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm">
+      <select v-model="selectedPlatform" @change="resetAndLoad()" class="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm">
         <option value="">全部平台</option>
         <option value="windows">Windows</option>
         <option value="macos">macOS</option>
@@ -23,7 +23,7 @@
         <option value="android">Android</option>
         <option value="ios">iOS</option>
       </select>
-      <select v-model="sortBy" @change="loadApps" class="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm">
+      <select v-model="sortBy" @change="resetAndLoad()" class="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm">
         <option value="-published_at">最新上架</option>
         <option value="-download_count">最多下载</option>
         <option value="-rating_average">最高评分</option>
@@ -31,7 +31,7 @@
     </div>
 
     <!-- 精选应用 -->
-    <div v-if="!searchQuery && !selectedCategory && !selectedPlatform && page === 1">
+    <div v-if="!searchQuery.trim() && !selectedCategory && !selectedPlatform && page === 1">
       <h2 class="text-xl font-semibold mb-4 flex items-center gap-2"><Star class="h-5 w-5 text-yellow-500" />精选推荐</h2>
       <div v-if="featuredLoading" class="flex justify-center py-8"><Loader2 class="h-8 w-8 animate-spin" /></div>
       <div v-else-if="featuredApps.length > 0" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4">
@@ -59,6 +59,10 @@
         <span class="text-sm text-muted-foreground">共 {{ totalCount }} 个应用</span>
       </div>
       <div v-if="loading" class="flex justify-center py-12"><Loader2 class="h-8 w-8 animate-spin" /></div>
+      <div v-else-if="error" class="text-center py-12 text-muted-foreground">
+        <p class="text-destructive">{{ error }}</p>
+        <Button variant="outline" class="mt-4" @click="loadApps()">重试</Button>
+      </div>
       <div v-else-if="apps.length === 0" class="text-center py-12 text-muted-foreground">
         <Package class="h-12 w-12 mx-auto mb-4 opacity-50" />
         <p>暂无应用</p>
@@ -108,9 +112,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -119,6 +122,7 @@ import { storeApi, type StoreApp, type StoreCategory } from '@/api/store'
 
 const router = useRouter()
 const loading = ref(true)
+const error = ref('')
 const featuredLoading = ref(true)
 const apps = ref<StoreApp[]>([])
 const featuredApps = ref<StoreApp[]>([])
@@ -139,19 +143,48 @@ function debouncedSearch() {
   searchTimer = setTimeout(() => { page.value = 1; loadApps() }, 300)
 }
 
+onUnmounted(() => {
+  if (searchTimer) { clearTimeout(searchTimer); searchTimer = null }
+})
+
+// 筛选条件变化：回到第 1 页再加载
+function resetAndLoad() {
+  page.value = 1
+  loadApps()
+}
+
+// 统一错误文案：error → detail → 整个对象 JSON → e.message
+function errMsg(e: any): string {
+  const d = e?.response?.data
+  if (typeof d === 'string') return d
+  const picked = d?.error || d?.detail
+  if (picked) return typeof picked === 'string' ? picked : JSON.stringify(picked)
+  if (d && typeof d === 'object') return JSON.stringify(d)
+  return e?.message || '请求失败'
+}
+
+// 请求序号：只接受最后一次发起的请求的结果，避免并发响应错乱
+let seq = 0
 async function loadApps() {
+  const cur = ++seq
   loading.value = true
+  error.value = ''
   try {
     const params: Record<string, string> = { page: String(page.value), ordering: sortBy.value }
     if (searchQuery.value) params.search = searchQuery.value
     if (selectedCategory.value) params.category = selectedCategory.value
     if (selectedPlatform.value) params.platform = selectedPlatform.value
     const res = await storeApi.apps(params)
+    if (cur !== seq) return
     apps.value = res.data.results || res.data
     totalCount.value = res.data.count || apps.value.length
     await nextTick()
+  } catch (e) {
+    if (cur !== seq) return
+    console.error('加载应用列表失败:', e)
+    error.value = '应用列表加载失败：' + errMsg(e)
   } finally {
-    loading.value = false
+    if (cur === seq) loading.value = false
   }
 }
 
@@ -161,8 +194,20 @@ async function loadFeatured() {
     const res = await storeApi.featured()
     featuredApps.value = res.data
     await nextTick()
+  } catch (e) {
+    console.error('加载精选应用失败:', e)
+    featuredApps.value = []
   } finally {
     featuredLoading.value = false
+  }
+}
+
+async function loadCategories() {
+  try {
+    const res = await storeApi.categories()
+    categories.value = res.data
+  } catch (e) {
+    console.error('加载分类失败:', e)
   }
 }
 
@@ -172,12 +217,9 @@ function formatNumber(num: number) {
   return num.toString()
 }
 
-onMounted(async () => {
-  const [catsRes] = await Promise.all([
-    storeApi.categories(),
-    loadApps(),
-    loadFeatured(),
-  ])
-  categories.value = catsRes.data
+onMounted(() => {
+  loadCategories()
+  loadApps()
+  loadFeatured()
 })
 </script>

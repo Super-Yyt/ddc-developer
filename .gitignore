@@ -23,5 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
+# pnpm 本地缓存目录（项目以 npm 为准，见 package-lock.json / CI）
+.pnpm-store/
+
 # pnpm 本地缓存
 .pnpm-store

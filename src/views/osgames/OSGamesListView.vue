@@ -183,8 +183,8 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { Gamepad2, Plus, Edit, Trash2, Send, Loader2, Package, MessageSquare, ExternalLink, Copy, Link } from 'lucide-vue-next'
-import { osgamesApi, type OSGamesGame } from '@/api/osgames'
+import { Gamepad2, Plus, Edit, Trash2, Send, Loader2, Package, MessageSquare } from 'lucide-vue-next'
+import { osgamesApi, type OSGamesGame, type GameIssue } from '@/api/osgames'
 
 const router = useRouter()
 const loading = ref(false)
@@ -198,7 +198,7 @@ const submittingId = ref<string | null>(null)
 // 反馈管理
 const showIssuesDialog = ref(false)
 const issuesGame = ref<OSGamesGame | null>(null)
-const issues = ref<any[]>([])
+const issues = ref<GameIssue[]>([])
 const issuesLoading = ref(false)
 
 const filters = [
@@ -272,23 +272,6 @@ function getPriceTypeName(type: string) {
   return { free: '免费', paid: '付费', donation: '捐赠支持' }[type] || type
 }
 
-function copyLink(url: string) {
-  navigator.clipboard.writeText(url).then(() => {
-    alert('链接已复制: ' + url)
-  }).catch(() => {
-    // 降级方案
-    const textarea = document.createElement('textarea')
-    textarea.value = url
-    textarea.style.position = 'fixed'
-    textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.select()
-    document.execCommand('copy')
-    document.body.removeChild(textarea)
-    alert('链接已复制: ' + url)
-  })
-}
-
 function getIssueTypeLabel(type: string) {
   return { bug: '程序缺陷', feature: '功能建议', question: '问题咨询', other: '其他' }[type] || type
 }
@@ -309,8 +292,10 @@ async function viewIssues(game: OSGamesGame) {
   try {
     const res = await osgamesApi.gameIssues(game.id)
     issues.value = res.data || []
-  } catch {
+  } catch (e: any) {
     issues.value = []
+    const d = e.response?.data
+    alert('加载反馈失败: ' + (d?.error || d?.detail || (typeof d === 'object' && d !== null ? JSON.stringify(d) : d) || e.message))
   } finally {
     issuesLoading.value = false
   }

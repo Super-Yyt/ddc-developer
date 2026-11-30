@@ -3,7 +3,7 @@
     <aside class="mb-5 rounded-xl border bg-card p-3 lg:mb-0">
       <div class="mb-4 flex items-center gap-3 px-3 py-2"><div class="rounded-lg bg-primary p-2 text-primary-foreground"><ShieldCheck class="h-5 w-5" /></div><div><p class="font-semibold">{{ t('admin.title') }}</p><p class="text-xs text-muted-foreground">{{ t('admin.console') }}</p></div></div>
       <nav class="max-h-[calc(100vh-13rem)] space-y-4 overflow-y-auto pr-1">
-        <div v-for="group in navigation" :key="group.label"><p class="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{{ group.label }}</p><RouterLink v-for="item in group.items" :key="item.to" :to="item.to" class="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground" active-class="bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground"><component :is="item.icon" class="h-4 w-4" />{{ item.label }}</RouterLink></div>
+        <div v-for="group in navigation" :key="group.label"><p class="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{{ group.label }}</p><RouterLink v-for="item in group.items" :key="item.to" :to="item.to" class="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground" exact-active-class="bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground"><component :is="item.icon" class="h-4 w-4" />{{ item.label }}</RouterLink></div>
       </nav>
       <div class="mt-5 border-t px-3 pt-4 text-xs text-muted-foreground"><p>{{ authStore.user?.nickname || authStore.user?.username }}</p><p class="mt-1">{{ authStore.user?.email }}</p></div>
     </aside>

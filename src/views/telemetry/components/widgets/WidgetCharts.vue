@@ -65,8 +65,8 @@
     <div class="space-y-1 text-sm">
       <div v-for="(seg, i) in pieSlices" :key="i" class="flex items-center gap-2">
         <span class="w-3 h-3 rounded-sm" :style="{ background: pieColors[i % pieColors.length] }" />
-        <span>{{ series[i]?.label }}：</span>
-        <span class="tabular-nums">{{ formatValue(series[i]?.value) }}</span>
+        <span>{{ seg.label }}：</span>
+        <span class="tabular-nums">{{ formatValue(seg.value) }}</span>
       </div>
     </div>
   </div>
@@ -160,6 +160,9 @@ const pieSlices = computed(() => {
     const seg = {
       dash: `${frac * circumference} ${circumference - frac * circumference}`,
       offset: -acc * circumference,
+      // 图例直接使用过滤后的项，避免 series 中夹杂非数值项时索引错位
+      label: s.label,
+      value: s.value,
     }
     acc += frac
     return seg
