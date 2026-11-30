@@ -13,6 +13,11 @@
           </span>
           实时连接中
         </div>
+        <div v-else-if="wsUnavailable" class="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-amber-500/10 px-3 py-1.5 rounded-full border border-amber-500/30">
+          <span class="inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+          实时推送不可用
+          <button type="button" class="underline underline-offset-2 hover:text-foreground" @click="retryWS">重连</button>
+        </div>
         <Button variant="outline" @click="loadData">
           <RefreshCcw class="mr-2 h-4 w-4" :class="{ 'animate-spin': loading }" />
           刷新数据
@@ -544,6 +549,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
 import { telemetryApi, unwrapList, type TelemetryData } from '@/api/telemetry'
+import { buildWsUrl } from '@/lib/ws'
 import { softwareApi } from '@/api/distribute'
 import { Button } from '@/components/ui/button'
 import { Puzzle } from 'lucide-vue-next'
@@ -643,23 +649,25 @@ const canEdit = computed(() => {
 // 重连定时器与停止标志：组件卸载后必须停止重连，否则会留下永不关闭的后台连接
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let wsStopped = false
+// 连续失败计数：指数退避（5s→10s→20s…，上限 60s），达到上限后停止重连并提示用户
+const WS_MAX_ATTEMPTS = 8
+let wsAttempts = 0
+const wsUnavailable = ref(false)
 function connectWS() {
   wsStopped = false
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const host = window.location.host
   const token = localStorage.getItem('access_token')
-  
-  // 修正：在开发环境下直接连接 8000 端口绕过 Vite 代理
-  const wsBase = host.includes('localhost') || host.includes('127.0.0.1') 
-    ? 'localhost:8000' 
-    : host
-    
-  const wsUrl = `${protocol}//${wsBase}/ws/telemetry/?token=${token}`
+  if (!token) return
+  wsUnavailable.value = false
+
+  // 地址统一从 API 地址派生（生产为 wss://<api-host>/api/ws/telemetry/）；本地开发回退到页面 origin 走 vite 代理。
+  // 之前用 window.location.host 拼接，生产环境连的是静态站域名，WebSocket 从未连通过。
+  const wsUrl = `${buildWsUrl('/ws/telemetry/')}?token=${encodeURIComponent(token)}`
   const socket = new WebSocket(wsUrl)
   ws.value = socket
 
-  ws.value.onopen = () => { 
-    connected.value = true 
+  socket.onopen = () => {
+    connected.value = true
+    wsAttempts = 0
   }
   
   ws.value.onmessage = (event) => {
@@ -692,13 +700,24 @@ function connectWS() {
     connected.value = false
     // 组件已卸载，或该连接已被更新的连接替换：不再重连
     if (wsStopped || ws.value !== socket) return
-    // 5秒后尝试重连
-    reconnectTimer = setTimeout(connectWS, 5000)
+    wsAttempts += 1
+    if (wsAttempts >= WS_MAX_ATTEMPTS) {
+      wsUnavailable.value = true
+      return
+    }
+    const delay = Math.min(5000 * 2 ** (wsAttempts - 1), 60000)
+    reconnectTimer = setTimeout(connectWS, delay)
   }
-  
-  ws.value.onerror = (err) => {
-    console.error('[-] 遥测 WebSocket 发生错误:', err)
+
+  // onerror 之后必然触发 onclose，重连策略统一在 onclose 处理
+  ws.value.onerror = () => {
+    console.warn('[telemetry] WebSocket 连接失败，将按退避策略重连')
   }
+}
+
+function retryWS() {
+  wsAttempts = 0
+  connectWS()
 }
 
 // --- 数据加载 ---
